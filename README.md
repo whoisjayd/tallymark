@@ -222,7 +222,7 @@ Back up and restore with `export()` / `import()` (or `/api/export.ndjson`), betw
 
 - **[How it works](./docs/HOW_IT_WORKS.md)**: the event model, the visitor hash, sessions, attribution, time on page, privacy, and honest limits.
 - **[Reference](./docs/USAGE.md)**: every option, method, dimension, endpoint and tracker setting.
-- **[Deployment](./docs/DEPLOYMENT.md)**: Cloudflare, Vercel, Docker, reverse proxies, retention and backups.
+- **[Deployment](./docs/DEPLOYMENT.md)**: one-click templates for Cloudflare, Vercel, Netlify and Render, plus Fly.io, Docker, reverse proxies, retention and backups.
 - **[Examples](./examples/README.md)**: runnable, commented, and checked.
 
 ## The name

@@ -1,6 +1,19 @@
 # DEPLOYMENT
 
-Pick the platform you already use. Every option serves the same routes. Examples that run are in [../examples/frameworks](../examples/frameworks).
+Pick the platform you already use. Every option serves the same routes. Ready-to-deploy projects are in [../templates](../templates), and examples for existing apps in [../examples/frameworks](../examples/frameworks).
+
+## One click
+
+| Platform | Start | Store | You provide |
+|---|---|---|---|
+| Cloudflare | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/whoisjayd/tallymark/tree/main/templates/cloudflare) | D1, created for you | `SECRET`, `API_KEY` |
+| Vercel | [Deploy to Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fwhoisjayd%2Ftallymark%2Ftree%2Fmain%2Ftemplates%2Fvercel&env=TALLYMARK_SECRET,TALLYMARK_API_KEY,UPSTASH_REDIS_REST_URL,UPSTASH_REDIS_REST_TOKEN,CRON_SECRET) | Upstash Redis | the two secrets, `CRON_SECRET`, an Upstash database |
+| Netlify | [Deploy to Netlify](https://app.netlify.com/start/deploy?repository=https://github.com/whoisjayd/tallymark&base=templates/netlify) | Upstash Redis | the two secrets, an Upstash database |
+| Render | [Deploy to Render](https://render.com/deploy?repo=https://github.com/whoisjayd/tallymark) | Render Postgres | nothing; secrets are generated |
+
+Generate secrets with `openssl rand -hex 32`. After deploying, add your site to `allowedHosts` (CLI: `TALLYMARK_HOSTS`).
+
+**What has been tried:** the Cloudflare template was run in the local Workers runtime, and the Docker image locally. None of these platforms has been deployed to for real, so treat a first deploy as a test, and send one hit before trusting it.
 
 Before anything else, in every deployment:
 
@@ -15,6 +28,9 @@ Before anything else, in every deployment:
 | [Cloudflare Workers](#cloudflare-workers) | D1 | Location is built in |
 | [Vercel and Next.js](#vercel-and-nextjs) | Postgres, Upstash, Turso | Location is built in |
 | [Bun, Docker, any server](#bun-docker-and-any-server) | SQLite, Postgres, Upstash | |
+| [Netlify](#netlify) | Postgres, Upstash, Turso | Location is built in |
+| [Render](#render) | Postgres | Uses the Dockerfile |
+| [Fly.io](#flyio) | SQLite on a volume | Uses the Dockerfile |
 | [Node and Express](#node-and-express) | any | |
 | [Other Fetch frameworks](#other-fetch-frameworks) | any | |
 
@@ -120,6 +136,46 @@ location / {
 
 Without `TALLYMARK_TRUST_PROXY`, the socket address is used, which is right when the server is exposed directly. The library default is `trustProxy: true`, so set `trustProxy: false` on a server that clients reach directly: otherwise a client can forge `X-Forwarded-For` to dodge the rate limit and appear as new visitors.
 
+### Docker Compose
+
+[templates/docker](../templates/docker) runs the published image with a volume, bound to localhost for your HTTPS proxy:
+
+```bash
+cp .env.example .env   # fill in the secrets
+docker compose up -d
+```
+
+The container starts as root only to make `/data` writable, then runs the server as the unprivileged `bun` user.
+
+## Netlify
+
+```ts
+// netlify/functions/analytics.mts
+import { netlify } from 'tallymark/netlify'
+export default netlify(analytics)
+export const config = { path: '/api/analytics/*' }
+```
+
+The adapter passes Netlify's `context.ip` and `context.geo` to tallymark. Set `basePath: '/api/analytics'`, and prune from a scheduled function (`export const config = { schedule: '@daily' }`). Scheduled functions run on published deploys only. The whole project is in [templates/netlify](../templates/netlify).
+
+## Render
+
+[render.yaml](../render.yaml) builds the Dockerfile and creates a Postgres database, because a free Render service has no persistent disk for SQLite. It sets `TALLYMARK_TRUST_PROXY=true`; a visitor who forges forwarding headers can then skew visitor counts and dodge the rate limit, as behind any proxy that appends rather than replaces them. Check Render's current free-plan limits before relying on the free database.
+
+## Fly.io
+
+```bash
+fly launch --copy-config --no-deploy
+fly secrets set TALLYMARK_SECRET=$(openssl rand -hex 32) TALLYMARK_API_KEY=$(openssl rand -hex 24)
+fly deploy --ha=false
+```
+
+[fly.toml](../fly.toml) keeps SQLite on a volume, so run exactly one machine. It reads the visitor's address from `fly-client-ip` (`TALLYMARK_IP_HEADER`), which Fly's proxy sets itself. If you put another proxy in front of Fly, that header holds the proxy's address instead.
+
+## Railway and other container hosts
+
+Deploy the Dockerfile or `ghcr.io/whoisjayd/tallymark`. Mount a volume at `/data` for SQLite, or set `TALLYMARK_DB` to a Postgres URL. Set `TALLYMARK_SECRET` and `TALLYMARK_API_KEY`; the server listens on `PORT`. Set `TALLYMARK_IP_HEADER` to the header the host documents for the client address.
+
 ## Node and Express
 
 ```ts
@@ -146,7 +202,7 @@ Deno.serve((req, info) => analytics.handle(req, { ip: info.remoteAddr.hostname }
 
 ## Retention and backups
 
-Set `retentionDays`, and run `prune()` on a schedule: the CLI does it at boot and daily, Cloudflare uses the cron trigger, Vercel uses `vercelCron`. For anything else, call it from your own scheduler.
+Set `retentionDays`, and run `prune()` on a schedule: the CLI does it at boot and daily, Cloudflare uses the cron trigger, Vercel uses `vercelCron`, Netlify a scheduled function. For anything else, call it from your own scheduler.
 
 For a live backup, wrap your store: `mirrorStore(primary, [backup])`. For point-in-time backups and moves between stores:
 

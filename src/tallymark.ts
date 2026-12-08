@@ -190,6 +190,10 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
   const sessionMinutes = options.sessionMinutes ?? 30
   const respectDnt = options.respectDnt ?? true
   const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase().replace(/^www\./, ''))
+  // `Headers.get` throws on an invalid name, which would turn every hit into a 500.
+  if (options.ipHeader !== undefined && !/^[A-Za-z0-9-]+$/.test(options.ipHeader)) {
+    throw new Error(`invalid ipHeader: ${options.ipHeader}`)
+  }
   const excludedIp = ipMatcher(options.excludeIps ?? [])
   const excludeCountries = new Set((options.excludeCountries ?? []).map((c) => c.toUpperCase()))
   // Stores bind this as an integer, so `Infinity` and `NaN` must not reach them.
@@ -429,7 +433,7 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
           value,
           url: url ?? request.url,
           referrer: request.headers.get('referer'),
-          ...describeRequest(request, info, options.trustProxy ?? true),
+          ...describeRequest(request, info, options.trustProxy ?? true, options.ipHeader),
         },
         info,
       )

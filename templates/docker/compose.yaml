@@ -1,0 +1,18 @@
+# Self-host with the published image. SQLite in a volume; no other services.
+#   cp .env.example .env   # fill in the two secrets
+#   docker compose up -d
+services:
+  tallymark:
+    image: ghcr.io/whoisjayd/tallymark:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      TALLYMARK_SECRET: ${TALLYMARK_SECRET:?set TALLYMARK_SECRET}
+      TALLYMARK_API_KEY: ${TALLYMARK_API_KEY:?set TALLYMARK_API_KEY}
+      TALLYMARK_READ_KEY: ${TALLYMARK_READ_KEY:-}
+      TALLYMARK_RETENTION_DAYS: "395"
+      # Behind your own HTTPS proxy (see docs/DEPLOYMENT.md):
+      # TALLYMARK_TRUST_PROXY: "true"
+    volumes: ["data:/data"]
+volumes:
+  data:

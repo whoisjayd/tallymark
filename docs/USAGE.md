@@ -60,6 +60,7 @@ Every option is optional.
 | `respectDnt` | `true` | Ignore hits that send `DNT: 1` or `Sec-GPC: 1`. |
 | `rateLimit` | 120 per minute per IP | `{ max, windowMs }`, or `false`. Per process, best effort. Hits with no known IP (`trustProxy: false` and no `info.ip`) are not limited. |
 | `trustProxy` | `true` | Read the visitor's IP and location from proxy headers (Cloudflare, Vercel, `X-Forwarded-For`). Set `false` unless a proxy you control sets them. |
+| `ipHeader` | none | Read the visitor's IP only from this header, such as `fly-client-ip`. Safer than `trustProxy` where the platform names its header. |
 | `basePath` | `''` | The prefix the HTTP handler is mounted under, such as `/api/analytics`. |
 | `retentionDays` | keep forever | Age after which `prune()` deletes events. |
 | `sessionMinutes` | `30` | Inactivity that ends a session. |
@@ -270,6 +271,7 @@ curl -H "Authorization: Bearer $KEY" "https://stats.example.com/api/top?by=prop:
 | `TALLYMARK_STRICT_ORIGIN` | `true` to enable `strictOrigin` (requires `TALLYMARK_HOSTS`) |
 | `TALLYMARK_RETENTION_DAYS` | Delete older events, checked at boot and daily |
 | `TALLYMARK_TRUST_PROXY` | `true` only behind a proxy you control. By default the socket address is used. |
+| `TALLYMARK_IP_HEADER` | The `ipHeader` option |
 | `TALLYMARK_WEBHOOK_URL`, `TALLYMARK_WEBHOOK_SECRET` | Forward every event to a URL |
 
 Invalid values stop it at startup with a clear message. `SIGTERM` finishes in-flight requests and closes the database.

@@ -165,15 +165,19 @@ const factories: [string, () => EventStore | Promise<EventStore>][] = [
 
 // Real services. Set by docker compose / CI; skipped when absent so `bun test` needs no Docker.
 //   TM_PG_URL=postgres://postgres:pw@127.0.0.1:55432/stats
-//   TM_UPSTASH_URL=http://127.0.0.1:58079 TM_UPSTASH_TOKEN=tok   (serverless-redis-http in front of Redis)
+//   TM_UPSTASH_URL=http://127.0.0.1:48079 TM_UPSTASH_TOKEN=tok   (serverless-redis-http in front of Redis)
 const PG_URL = process.env.TM_PG_URL
 const UP_URL = process.env.TM_UPSTASH_URL
 const UP_TOKEN = process.env.TM_UPSTASH_TOKEN ?? 'tok'
 const freshKey = () => `test:${crypto.randomUUID()}`
 
 if (PG_URL) {
+  // Each store opens its own connections. Close the last one's, or the server runs out.
+  let close: () => Promise<unknown> = async () => {}
   const reset = async () => {
+    await close()
     const pool = new Pool({ connectionString: PG_URL })
+    close = () => pool.end()
     await pool.query('DROP TABLE IF EXISTS tallymark_events')
     return pool
   }
@@ -182,8 +186,11 @@ if (PG_URL) {
     [
       'REAL postgres via Bun.SQL',
       async () => {
-        await (await reset()).end()
-        return postgresJsStore(new SQL(PG_URL))
+        await reset()
+        await close()
+        const sql = new SQL(PG_URL)
+        close = () => sql.close()
+        return postgresJsStore(sql)
       },
     ],
   )

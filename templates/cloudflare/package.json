@@ -1,0 +1,25 @@
+{
+  "name": "tallymark-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "tallymark": "^0.2.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SECRET": {
+        "description": "A long random string that salts visitor ids: `openssl rand -hex 32`."
+      },
+      "API_KEY": {
+        "description": "A long random string for reading and importing: `openssl rand -hex 24`."
+      }
+    }
+  }
+}

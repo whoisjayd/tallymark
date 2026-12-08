@@ -55,7 +55,7 @@ jobs:
           fi
           printf '%s\n' "$files"
           # Keep this list aligned with the paths in codeql.yml.
-          pattern='^(src/|test/|scripts/|\.github/workflows/|examples/.*\.(ts|tsx|js|jsx|mjs|cjs)$|package\.json$|bun\.lock$|tsconfig(\.build)?\.json$|biome\.json$|lefthook\.yml$|Dockerfile$|docker-compose\.yml$|\.dockerignore$|\.bun-version$)'
+          pattern='^(src/|test/|templates/|render.yaml$|fly.toml$|scripts/|\.github/workflows/|examples/.*\.(ts|tsx|js|jsx|mjs|cjs)$|package\.json$|bun\.lock$|tsconfig(\.build)?\.json$|biome\.json$|lefthook\.yml$|Dockerfile$|docker-compose\.yml$|\.dockerignore$|\.bun-version$)'
           if printf '%s\n' "$files" | grep -Eq "$pattern"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
@@ -167,6 +167,11 @@ jobs:
           UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36'
           curl -fs -X POST localhost:3000/collect -H "user-agent: $UA" -d '{"url":"https://example.com/"}'
           curl -fs -H 'authorization: Bearer ci' 'localhost:3000/api/summary?range=1h' | grep '"pageviews":1'
+          docker exec tm sh -c 'ps -o user,args | grep "[s]rc/cli.ts" | grep "^bun "'
+          docker run --rm -v tm-root:/v alpine sh -c 'chown 0:0 /v'
+          docker run -d --name tm-root -v tm-root:/data -e TALLYMARK_SECRET=ci tallymark:ci
+          for i in $(seq 1 30); do docker exec tm-root wget -qO- http://127.0.0.1:3000/health && break; sleep 1; done
+          docker exec tm-root wget -qO- http://127.0.0.1:3000/health
           docker restart tm
           for i in $(seq 1 30); do curl -fs localhost:3000/health && break; sleep 1; done
           curl -fs -H 'authorization: Bearer ci' 'localhost:3000/api/summary?range=1h' | grep '"pageviews":1'

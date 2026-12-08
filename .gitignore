@@ -4,6 +4,8 @@ dist/
 *.db-*
 .env
 .env.*
+!.env.example
+.dev.vars
 .wrangler/
 .vercel/
 *.log

@@ -24,6 +24,6 @@
       "tallymark/testing": ["./src/testing.ts"]
     }
   },
-  "include": ["src", "test", "scripts", "examples"],
+  "include": ["src", "test", "scripts", "examples", "templates"],
   "exclude": ["scripts/smoke.ts", "examples/frameworks/deno.ts", "node_modules", "dist"]
 }
