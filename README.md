@@ -196,7 +196,7 @@ Every question takes a time range (`'24h'`, `'7d'`, `'30d'`, … or `{ from, to 
 
 **Dimensions** for `top()` and for filters: `path` `entry_page` `exit_page` `referrer` `source` `channel` `country` `continent` `region` `city` `timezone` `language` `browser` `browser_version` `os` `os_version` `device` `screen` `utm_source` `utm_medium` `utm_campaign` `utm_term` `utm_content` `event` `hostname` `weekday` `hour`, and `prop:<name>` for any custom property, such as `prop:plan`.
 
-The HTTP paths are in the [reference](./docs/USAGE.md).
+The HTTP paths are in the [reference](./docs/USAGE.md). From another app, `createClient()` in `tallymark/client` asks the same questions with the same types, using a `readKey` that cannot write.
 
 ## Storage
 
@@ -212,7 +212,7 @@ Events go to a *store*. Memory is the default. Every store passes the same test 
 | `upstashRestStore({ url, token })` | Upstash Redis over `fetch`, for any edge runtime |
 | `mirrorStore(primary, [backups])` | A live backup, or moving between stores |
 | `batchStore(store)` | A busy long-running server: groups inserts into [bulk writes](./docs/USAGE.md#batching-on-busy-sites) |
-| your own | Three methods: `insert`, `list`, `prune` |
+| your own | `insert`, `list`, `prune`; check it with `checkStore` from `tallymark/testing` |
 
 Back up and restore with `export()` / `import()` (or `/api/export.ndjson`), between any two stores. Send every event to a third party with `forward: webhookSink({ url, secret })`.
 

@@ -32,9 +32,11 @@ src/tallymark.ts    createTallymark(): track, trackRequest, queries, export/impo
 src/ingest/         a request -> clean fields: user-agent, url, geo, ip, sanitize, identity, request
 src/query/          PURE aggregation: dimensions, filters, attribution, sessions, reports, conversions, vitals, csv
 src/stores/         every EventStore: memory, sql + sql-drivers, redis (and Upstash), compose (mirror, batch)
-src/http/           the Request -> Response handler: routing, auth, CORS, validation, rate limit
+src/http/           the Request -> Response handler: handler, collect, routes (the report table), params, auth
 src/tracker/        the browser script, as a hand-written string served at /script.js
-src/adapters/       node, cloudflare, vercel and react: thin wrappers over `tm.handle`
+src/adapters/       node, cloudflare, vercel, netlify and react: thin wrappers over `tm.handle`
+src/client.ts       createClient(): the report methods over HTTP, browser-safe
+src/testing.ts      checkStore(): the store contract, published for other people's stores
 src/webhook.ts      webhookSink and signature verification
 src/cli.ts          `bunx tallymark`. The only file allowed to import `bun` or `bun:*`.
 test/               bun:test. stores.test.ts is the contract every store must pass.
@@ -52,7 +54,7 @@ Reads: `handler -> tallymark.ts -> store.list() -> query/`. Writes: `handler or 
 3. **Explicit `.js` on every relative import** (`from './types.js'`). Without it the emitted `.d.ts` files break under Node16/NodeNext. `bun run validate` catches it.
 4. **Privacy invariants.** Never store a raw IP, a raw User-Agent, a full query string, or any identifier that survives the UTC day. Only `utm_*`, `ref` and `source` query parameters are kept. Raw screen width is bucketed, never stored. Anything that weakens this needs a discussion first.
 5. **The database stays optional.** The default store is `memoryStore()`. Core features must work with it.
-6. **Safe defaults.** The read API is off without `apiKey`. Bad input is a typed result or a 4xx, never a 500 or a throw. Ignored hits answer 202 so callers learn nothing.
+6. **Safe defaults.** The read API is off without `apiKey` or `readKey`, and only `apiKey` writes. Bad input is a typed result or a 4xx, never a 500 or a throw. Ignored hits answer 202 so callers learn nothing.
 7. **Never leak internals.** The handler's catch-all answers `{ error: 'internal' }`; details go to `onError`. A throwing `onError` or `forward` must never break a hit.
 8. **One schema definition.** An event field lives in these places and they must agree: the type in `types.ts`, the column in `COLUMNS`, `COLS`, `Row`, `fromRow` and the `insert()` parameters in `stores/sql.ts`, the CSV columns in `query/csv.ts`, and the check in `isTallymarkEvent`.
 9. **Parameterised SQL only.** Values go through `?` placeholders. Column and table names are constants.
@@ -87,8 +89,9 @@ Examples: `feat: add week and month buckets to timeseries`, `fix: count a visit 
 ## Adding things
 
 - **A dimension:** add it to `StaticDimension` (`types.ts`), `DIMENSIONS` and `dimensionValue()` (`query/dimensions.ts`); if it needs a new stored field, follow rule 8. Update `docs/USAGE.md`, `llms.txt`, and add it to the table in `test/analytics.test.ts`.
+- **A store rule:** add it to `checkStore` (`testing.ts`) so every store, ours and others', is held to it.
 - **A store:** implement `EventStore` (or provide a `SqlDriver` or `RedisLike`). Export it from `stores/index.ts`. **Add it to the factory list in `test/stores.test.ts`**: that contract suite is what proves it correct.
-- **An endpoint:** the route in `http/`, the logic in `tallymark.ts` or `query/`, then docs, `llms.txt` and a test through `tm.handle(new Request(...))`.
+- **An endpoint:** an entry in `http/routes.ts`, a method in `client.ts`, the logic in `tallymark.ts` or `query/`, then docs, `llms.txt` and a test through `tm.handle(new Request(...))`.
 - **An adapter:** a thin wrapper over `tm.handle`; add it to `package.json` exports and to `scripts/smoke.ts`.
 - **An example:** it must import `tallymark` by name, be commented, run or at least type-check, and be listed in `examples/README.md` with how it is verified.
 
