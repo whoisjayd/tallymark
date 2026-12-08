@@ -8,9 +8,9 @@ import {
   verifyWebhookSignature,
   webhookSink,
 } from '../src'
-import { cloudflare } from '../src/cloudflare'
-import { primaryLanguage } from '../src/hit'
-import { nodeHandler } from '../src/node'
+import { cloudflare } from '../src/adapters/cloudflare'
+import { nodeHandler } from '../src/adapters/node'
+import { primaryLanguage } from '../src/ingest'
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36'
@@ -530,7 +530,7 @@ describe('cloudflare geo', () => {
 
 describe('nodeRequest', () => {
   test('builds a body-less Request from a Node request, safe after the body was consumed', async () => {
-    const { nodeRequest, nodeConn } = await import('../src/node')
+    const { nodeRequest, nodeConn } = await import('../src/adapters/node')
     const req = {
       method: 'post',
       url: '/subscribe',

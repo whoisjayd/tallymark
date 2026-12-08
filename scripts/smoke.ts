@@ -5,11 +5,11 @@ export {}
  * broken build, missing export, bad bin, or oversized tracker fails before publish.
  */
 const { createTallymark } = await import('../dist/index.js')
-const stores = await import('../dist/stores.js')
-const cf = await import('../dist/cloudflare.js')
-const node = await import('../dist/node.js')
-const react = await import('../dist/react.js')
-const vercel = await import('../dist/vercel.js')
+const stores = await import('../dist/stores/index.js')
+const cf = await import('../dist/adapters/cloudflare.js')
+const node = await import('../dist/adapters/node.js')
+const react = await import('../dist/adapters/react.js')
+const vercel = await import('../dist/adapters/vercel.js')
 
 const exports: Record<string, unknown> = {
   createTallymark,

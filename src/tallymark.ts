@@ -1,27 +1,24 @@
+import { createHandler } from './http/index.js'
+import { randomId, randomSecret, visitorId } from './ingest/identity.js'
+import { ipMatcher } from './ingest/ip.js'
+import { describeRequest, isHeadless, isPrefetch } from './ingest/request.js'
 import {
-  describeRequest,
-  ipMatcher,
-  isHeadless,
-  isPrefetch,
-  isSpamReferrer,
   isTimestamp,
-  matchesPattern,
-  NO_USER_AGENT,
-  parseReferrer,
-  parseUrl,
-  parseUserAgent,
-  pathPattern,
-  randomId,
-  randomSecret,
   sanitizeProps,
   sanitizeVitals,
   screenClass,
   stripNul,
-  visitorId,
-} from './hit.js'
-import { createHandler } from './http.js'
-import * as q from './query.js'
-import { memoryStore } from './stores.js'
+} from './ingest/sanitize.js'
+import {
+  isSpamReferrer,
+  matchesPattern,
+  parseReferrer,
+  parseUrl,
+  pathPattern,
+} from './ingest/url.js'
+import { NO_USER_AGENT, parseUserAgent } from './ingest/user-agent.js'
+import * as q from './query/index.js'
+import { memoryStore } from './stores/memory.js'
 import type {
   Comparison,
   ConnInfo,

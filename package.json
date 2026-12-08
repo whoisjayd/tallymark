@@ -47,26 +47,26 @@
       "import": "./dist/index.js"
     },
     "./stores": {
-      "types": "./dist/stores.d.ts",
-      "import": "./dist/stores.js"
+      "types": "./dist/stores/index.d.ts",
+      "import": "./dist/stores/index.js"
     },
     "./react": {
-      "types": "./dist/react.d.ts",
-      "import": "./dist/react.js"
+      "types": "./dist/adapters/react.d.ts",
+      "import": "./dist/adapters/react.js"
     },
     "./cloudflare": {
-      "types": "./dist/cloudflare.d.ts",
-      "import": "./dist/cloudflare.js"
+      "types": "./dist/adapters/cloudflare.d.ts",
+      "import": "./dist/adapters/cloudflare.js"
     },
     "./node": {
-      "types": "./dist/node.d.ts",
-      "import": "./dist/node.js"
+      "types": "./dist/adapters/node.d.ts",
+      "import": "./dist/adapters/node.js"
     },
-    "./package.json": "./package.json",
     "./vercel": {
-      "types": "./dist/vercel.d.ts",
-      "import": "./dist/vercel.js"
-    }
+      "types": "./dist/adapters/vercel.d.ts",
+      "import": "./dist/adapters/vercel.js"
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "dev": "bun --watch src/cli.ts",

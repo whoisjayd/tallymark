@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import { createTallymark } from '../src'
-import { parseReferrer, parseUrl, parseUserAgent } from '../src/hit'
+import { parseReferrer, parseUrl, parseUserAgent } from '../src/ingest'
 import { bunSqliteStore } from '../src/stores'
 
 const CHROME =

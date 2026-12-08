@@ -21,13 +21,10 @@
  */
 import { Database } from 'bun:sqlite'
 import { SQL } from 'bun'
-import {
-  batchStore,
-  bunSqliteStore,
-  memoryStore,
-  postgresJsStore,
-  upstashRestStore,
-} from './stores.js'
+import { batchStore } from './stores/compose.js'
+import { memoryStore } from './stores/memory.js'
+import { upstashRestStore } from './stores/redis.js'
+import { bunSqliteStore, postgresJsStore } from './stores/sql-drivers.js'
 import { createTallymark, type Tallymark } from './tallymark.js'
 import type { EventStore, TallymarkOptions } from './types.js'
 import { webhookSink } from './webhook.js'

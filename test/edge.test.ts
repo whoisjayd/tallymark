@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import type { EventStore } from '../src'
 import { createTallymark, memoryStore, mirrorStore } from '../src'
-import { cloudflare } from '../src/cloudflare'
-import { clientIp, geoFromHeaders, parseUrl, sanitizeProps } from '../src/hit'
+import { cloudflare } from '../src/adapters/cloudflare'
 import { RateLimiter } from '../src/http'
+import { clientIp, geoFromHeaders, parseUrl, sanitizeProps } from '../src/ingest'
 import { timeseries, toCsv } from '../src/query'
 import { sqlStore } from '../src/stores'
 

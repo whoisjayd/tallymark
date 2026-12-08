@@ -1,5 +1,5 @@
-export { DIMENSIONS, isDimension, TOP_DIMENSIONS } from './query.js'
-export { batchStore, memoryStore, mirrorStore } from './stores.js'
+export { DIMENSIONS, isDimension, TOP_DIMENSIONS } from './query/index.js'
+export { batchStore, memoryStore, mirrorStore } from './stores/index.js'
 export type { Tallymark } from './tallymark.js'
 export { createTallymark, isTallymarkEvent } from './tallymark.js'
 export type * from './types.js'

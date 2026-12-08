@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { TRACKER } from '../src/script'
+import { TRACKER } from '../src/tracker/script'
 
 /**
  * Runs the real tracker string against a minimal fake browser, so every branch of
