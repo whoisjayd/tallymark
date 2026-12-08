@@ -8,7 +8,7 @@ Pick the platform you already use. Every option serves the same routes. Ready-to
 |---|---|---|---|
 | Cloudflare | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/whoisjayd/tallymark/tree/main/templates/cloudflare) | D1, created for you | `SECRET`, `API_KEY` |
 | Vercel | [Deploy to Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fwhoisjayd%2Ftallymark%2Ftree%2Fmain%2Ftemplates%2Fvercel&env=TALLYMARK_SECRET,TALLYMARK_API_KEY,UPSTASH_REDIS_REST_URL,UPSTASH_REDIS_REST_TOKEN,CRON_SECRET) | Upstash Redis | the two secrets, `CRON_SECRET`, an Upstash database |
-| Netlify | [Deploy to Netlify](https://app.netlify.com/start/deploy?repository=https://github.com/whoisjayd/tallymark&base=templates/netlify) | Upstash Redis | the two secrets, an Upstash database |
+| Netlify | [Deploy to Netlify](https://app.netlify.com/start/deploy?repository=https://github.com/whoisjayd/tallymark&base=templates/netlify) | Upstash Redis | the two secrets and an Upstash database, added under Site settings after the first deploy (the button cannot ask for them) |
 | Render | [Deploy to Render](https://render.com/deploy?repo=https://github.com/whoisjayd/tallymark) | Render Postgres | nothing; secrets are generated |
 
 Generate secrets with `openssl rand -hex 32`. After deploying, add your site to `allowedHosts` (CLI: `TALLYMARK_HOSTS`).
