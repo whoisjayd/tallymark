@@ -39,6 +39,7 @@ src/adapters/       node, cloudflare, vercel, netlify and react: thin wrappers o
 src/client.ts       createClient(): the report methods over HTTP, browser-safe
 src/testing.ts      checkStore(): the store contract, published for other people's stores
 src/webhook.ts      webhookSink and signature verification
+src/slashes.ts      trimEndSlashes(), shared by the client and the handler
 src/cli.ts          `bunx tallymark`. The only file allowed to import `bun` or `bun:*`.
 test/               bun:test. stores.test.ts is the contract every store must pass.
 examples/           runnable, commented, type-checked
