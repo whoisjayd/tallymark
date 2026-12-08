@@ -1,5 +1,5 @@
-import type { Tallymark } from './tallymark.js'
-import type { ConnInfo } from './types.js'
+import type { Tallymark } from '../tallymark.js'
+import type { ConnInfo } from '../types.js'
 
 /**
  * Node.js `http` / Express / Fastify / Connect. Structural types only, so this

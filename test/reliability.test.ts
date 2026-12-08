@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { checkCommitMessage } from '../scripts/commit-msg'
 import type { EventStore, TallymarkEvent, TallymarkOptions } from '../src'
 import { batchStore, createTallymark, memoryStore, webhookSink } from '../src'
-import { type NodeRequestLike, nodeHandler } from '../src/node'
+import { type NodeRequestLike, nodeHandler } from '../src/adapters/node'
 import { bunSqliteStore, d1Store, pgStore, redisStore } from '../src/stores'
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/130.0 Safari/537.36'
@@ -692,7 +692,7 @@ describe('known issues, closed', () => {
       } })
       const tag = { dataset: {} }
       globalThis.document = { querySelector: () => null, createElement: () => tag, head: { append() {} } }
-      const { Analytics } = await import('./src/react.tsx')
+      const { Analytics } = await import('./src/adapters/react.tsx')
       Analytics({ api: '/a', hash: true, vitals: true })
       console.log(JSON.stringify(tag.dataset))
     `

@@ -1,5 +1,5 @@
-import { timingSafeEqual } from './http.js'
-import type { Tallymark } from './tallymark.js'
+import { timingSafeEqual } from '../http/index.js'
+import type { Tallymark } from '../tallymark.js'
 
 /**
  * Vercel Functions and Next.js route handlers (anything that takes a Web `Request`).

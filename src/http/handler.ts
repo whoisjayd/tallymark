@@ -1,7 +1,10 @@
-import { describeRequest, isHeadless, isPrefetch, isTimestamp } from './hit.js'
-import { isDimension, isPatternFilter, TOP_DIMENSIONS, toCsv } from './query.js'
-import { TRACKER } from './script.js'
-import type { Tallymark } from './tallymark.js'
+import { describeRequest, isHeadless, isPrefetch } from '../ingest/request.js'
+import { isTimestamp } from '../ingest/sanitize.js'
+import { toCsv } from '../query/csv.js'
+import { isDimension, TOP_DIMENSIONS } from '../query/dimensions.js'
+import { isPatternFilter } from '../query/filters.js'
+import type { Tallymark } from '../tallymark.js'
+import { TRACKER } from '../tracker/script.js'
 import type {
   ConnInfo,
   Dimension,
@@ -11,7 +14,7 @@ import type {
   Interval,
   RangeInput,
   TopDimension,
-} from './types.js'
+} from '../types.js'
 
 // ── Rate limiter ──────────────────────────────────────────────────────────────
 

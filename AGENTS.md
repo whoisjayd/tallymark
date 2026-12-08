@@ -23,22 +23,19 @@ A change is done when `check`, `build`, `smoke` and `validate` pass. CI runs tha
 
 ## Layout
 
-One flat folder, one idea per file. The tracker is a hand-written string, so it needs no build step.
+One folder per area, one subject per file. A folder's `index.ts` is how other code outside the package and the tests reach it; inside `src/`, import the file itself. The tracker is a hand-written string, so it needs no build step.
 
 ```
 src/index.ts        public exports for `tallymark`
 src/types.ts        every public type. Add new public types here.
 src/tallymark.ts    createTallymark(): track, trackRequest, queries, export/import, prune
-src/query.ts        PURE aggregation over events: dimensions, sessions, time on page, funnel, journeys
-src/hit.ts          turning a request into clean fields: User-Agent, URL, geo, language, spam, visitor hash
-src/http.ts         the Request -> Response handler: routing, auth, CORS, validation, rate limit
-src/script.ts       the browser script, as a hand-written string served at /script.js
-src/stores.ts       every EventStore: memory, SQL (SQLite + PostgreSQL), Redis/Upstash, mirror, drivers
+src/ingest/         a request -> clean fields: user-agent, url, geo, ip, sanitize, identity, request
+src/query/          PURE aggregation: dimensions, filters, attribution, sessions, reports, conversions, vitals, csv
+src/stores/         every EventStore: memory, sql + sql-drivers, redis (and Upstash), compose (mirror, batch)
+src/http/           the Request -> Response handler: routing, auth, CORS, validation, rate limit
+src/tracker/        the browser script, as a hand-written string served at /script.js
+src/adapters/       node, cloudflare, vercel and react: thin wrappers over `tm.handle`
 src/webhook.ts      webhookSink and signature verification
-src/react.tsx       <Analytics /> and track()
-src/cloudflare.ts   Cloudflare Workers adapter
-src/vercel.ts       Vercel adapter and cron handler
-src/node.ts         Node / Express adapter
 src/cli.ts          `bunx tallymark`. The only file allowed to import `bun` or `bun:*`.
 test/               bun:test. stores.test.ts is the contract every store must pass.
 examples/           runnable, commented, type-checked
@@ -46,27 +43,27 @@ docs/               HOW_IT_WORKS.md, USAGE.md, DEPLOYMENT.md
 llms.txt            integration guide for AI agents; ships in the package
 ```
 
-Reads: `handler -> tallymark.ts -> store.list() -> query.ts`. Writes: `handler or trackRequest -> tallymark.track() -> store.insert()`.
+Reads: `handler -> tallymark.ts -> store.list() -> query/`. Writes: `handler or trackRequest -> tallymark.track() -> store.insert()`.
 
 ## Rules that must not be broken
 
-1. **Zero runtime dependencies.** Web-standard APIs only (`fetch`, `Request`, `Response`, `crypto.subtle`, `URL`). Never add to `dependencies`. Database clients are structural types (`D1Like`, `PgLike`, `LibsqlLike`, `UpstashLike`), never imports. `react` is an optional peer, imported only in `src/react.tsx`.
+1. **Zero runtime dependencies.** Web-standard APIs only (`fetch`, `Request`, `Response`, `crypto.subtle`, `URL`). Never add to `dependencies`. Database clients are structural types (`D1Like`, `PgLike`, `LibsqlLike`, `UpstashLike`), never imports. `react` is an optional peer, imported only in `src/adapters/react.tsx`.
 2. **Runtime-neutral core.** Only `cli.ts` may import `node:*`, `bun` or `bun:*`. The rest must run on Workers, Vercel Edge, Deno and Bun.
 3. **Explicit `.js` on every relative import** (`from './types.js'`). Without it the emitted `.d.ts` files break under Node16/NodeNext. `bun run validate` catches it.
 4. **Privacy invariants.** Never store a raw IP, a raw User-Agent, a full query string, or any identifier that survives the UTC day. Only `utm_*`, `ref` and `source` query parameters are kept. Raw screen width is bucketed, never stored. Anything that weakens this needs a discussion first.
 5. **The database stays optional.** The default store is `memoryStore()`. Core features must work with it.
 6. **Safe defaults.** The read API is off without `apiKey`. Bad input is a typed result or a 4xx, never a 500 or a throw. Ignored hits answer 202 so callers learn nothing.
 7. **Never leak internals.** The handler's catch-all answers `{ error: 'internal' }`; details go to `onError`. A throwing `onError` or `forward` must never break a hit.
-8. **One schema definition.** An event field lives in these places and they must agree: the type in `types.ts`, the column in `COLUMNS`, `COLS`, `Row`, `fromRow` and the `insert()` parameters in `stores.ts`, the CSV columns in `query.ts`, and the check in `isTallymarkEvent`.
+8. **One schema definition.** An event field lives in these places and they must agree: the type in `types.ts`, the column in `COLUMNS`, `COLS`, `Row`, `fromRow` and the `insert()` parameters in `stores/sql.ts`, the CSV columns in `query/csv.ts`, and the check in `isTallymarkEvent`.
 9. **Parameterised SQL only.** Values go through `?` placeholders. Column and table names are constants.
 10. **Types are the contract.** Keep `strict` and `noUncheckedIndexedAccess` green. Public structural types must accept the official client (a test passes `new Redis()` and `new Pool()` without a cast).
-11. **The tracker is one hand-written string** in `script.ts`, ES2017, no build. Budget 6 KB (enforced by tests and `smoke`). It sets no cookies and writes no storage.
+11. **The tracker is one hand-written string** in `tracker/script.ts`, ES2017, no build. Budget 6 KB (enforced by tests and `smoke`). It sets no cookies and writes no storage.
 12. **Docs match the code.** Changing an option, method, dimension or endpoint means updating `docs/USAGE.md`, `llms.txt` and the README in the same change.
 
 ## Conventions
 
 - TypeScript, no semicolons, single quotes, 2-space indent, trailing commas. Biome enforces this (`biome.json`); do not hand-format.
-- Small pure functions; I/O at the edges (`stores.ts`, `http.ts`).
+- Small pure functions; I/O at the edges (`stores/`, `http/`).
 - Comments explain why, not what. Examples are the exception: they are teaching material and should be generously commented.
 - No new abstraction until the third use. Prefer a deep module to many tiny files.
 - Expected failures return `{ ok: false, reason }`; throw only for programmer errors.
@@ -89,9 +86,9 @@ Examples: `feat: add week and month buckets to timeseries`, `fix: count a visit 
 
 ## Adding things
 
-- **A dimension:** add it to `StaticDimension` (`types.ts`), `DIMENSIONS` and `dimensionValue()` (`query.ts`); if it needs a new stored field, follow rule 8. Update `docs/USAGE.md`, `llms.txt`, and add it to the table in `test/analytics.test.ts`.
-- **A store:** implement `EventStore` (or provide a `SqlDriver` or `RedisLike`). Export it from `stores.ts`. **Add it to the factory list in `test/stores.test.ts`**: that contract suite is what proves it correct.
-- **An endpoint:** the route in `http.ts`, the logic in `tallymark.ts` or `query.ts`, then docs, `llms.txt` and a test through `tm.handle(new Request(...))`.
+- **A dimension:** add it to `StaticDimension` (`types.ts`), `DIMENSIONS` and `dimensionValue()` (`query/dimensions.ts`); if it needs a new stored field, follow rule 8. Update `docs/USAGE.md`, `llms.txt`, and add it to the table in `test/analytics.test.ts`.
+- **A store:** implement `EventStore` (or provide a `SqlDriver` or `RedisLike`). Export it from `stores/index.ts`. **Add it to the factory list in `test/stores.test.ts`**: that contract suite is what proves it correct.
+- **An endpoint:** the route in `http/`, the logic in `tallymark.ts` or `query/`, then docs, `llms.txt` and a test through `tm.handle(new Request(...))`.
 - **An adapter:** a thin wrapper over `tm.handle`; add it to `package.json` exports and to `scripts/smoke.ts`.
 - **An example:** it must import `tallymark` by name, be commented, run or at least type-check, and be listed in `examples/README.md` with how it is verified.
 

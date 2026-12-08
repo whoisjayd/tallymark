@@ -1,6 +1,6 @@
-import { timezone } from './hit.js'
-import { createTallymark, type Tallymark } from './tallymark.js'
-import type { TallymarkOptions } from './types.js'
+import { timezone } from '../ingest/geo.js'
+import { createTallymark, type Tallymark } from '../tallymark.js'
+import type { TallymarkOptions } from '../types.js'
 
 /**
  * Cloudflare Workers. Bindings only exist per request, so the engine is built

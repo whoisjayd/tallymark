@@ -14,7 +14,11 @@
     "jsx": "react-jsx",
     "paths": {
       "tallymark": ["./src/index.ts"],
-      "tallymark/*": ["./src/*"]
+      "tallymark/stores": ["./src/stores/index.ts"],
+      "tallymark/react": ["./src/adapters/react.tsx"],
+      "tallymark/cloudflare": ["./src/adapters/cloudflare.ts"],
+      "tallymark/node": ["./src/adapters/node.ts"],
+      "tallymark/vercel": ["./src/adapters/vercel.ts"]
     }
   },
   "include": ["src", "test", "scripts", "examples"],

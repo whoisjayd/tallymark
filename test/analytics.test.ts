@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createTallymark } from '../src'
-import { continentOf, geoFromHeaders, screenClass, timezone } from '../src/hit'
-import { vercel, vercelCron } from '../src/vercel'
+import { vercel, vercelCron } from '../src/adapters/vercel'
+import { continentOf, geoFromHeaders, screenClass, timezone } from '../src/ingest'
 
 const WIN =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
