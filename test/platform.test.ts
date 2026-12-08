@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { EventStore, TallymarkOptions } from '../src'
 import { createTallymark, memoryStore } from '../src'
 import { netlify } from '../src/adapters/netlify'
+import { nodeHandler } from '../src/adapters/node'
 import { createClient, TallymarkError } from '../src/client'
 import { checkStore } from '../src/testing'
 
@@ -93,6 +94,18 @@ describe('beforeTrack', () => {
 })
 
 describe('client', () => {
+  test('events() with no limit returns what the engine returns', async () => {
+    const tm = make({ rateLimit: false })
+    for (let i = 0; i < 120; i++) await tm.track({ url: `/${i}`, ts: T0 - 1000 })
+    const client = createClient({
+      url: 'http://x',
+      key: 'read',
+      fetch: ((url: string, init: RequestInit) =>
+        tm.handle(new Request(url, init))) as typeof fetch,
+    })
+    expect(await client.events('1h')).toHaveLength((await tm.events('1h')).length)
+  })
+
   async function setup() {
     const tm = make({ basePath: '/stats' })
     const base = { userAgent: UA, ts: T0 - 60_000, ip: '1.1.1.1' }
@@ -213,5 +226,28 @@ describe('ipHeader', () => {
 
   test('a header name that is not one is a configuration error', () => {
     expect(() => make({ ipHeader: 'not a header' })).toThrow('invalid ipHeader')
+  })
+})
+
+describe('ipHeader behind the node adapter', () => {
+  test('the socket address does not replace the named header', async () => {
+    const tm = make({ ipHeader: 'x-client' })
+    const handler = nodeHandler(tm)
+    for (const ip of ['1.1.1.1', '2.2.2.2']) {
+      const body = JSON.stringify({ url: 'https://example.com/' })
+      await handler(
+        {
+          method: 'POST',
+          url: '/collect',
+          headers: { host: 'x', 'user-agent': UA, 'x-client': ip },
+          socket: { remoteAddress: '10.0.0.1' },
+          async *[Symbol.asyncIterator]() {
+            yield new TextEncoder().encode(body)
+          },
+        },
+        { statusCode: 0, setHeader() {}, end() {} },
+      )
+    }
+    expect(new Set((await tm.events('1h')).map((e) => e.visitor)).size).toBe(2)
   })
 })

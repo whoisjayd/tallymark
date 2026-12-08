@@ -95,7 +95,9 @@ export function nodeHandler(engine: Tallymark, options: { trustProxy?: boolean }
       }
     }
 
-    const response = await engine.handle(nodeRequest(req, body), nodeConn(req, options))
+    // A socket address would win over `ipHeader`, so do not supply one when that is set.
+    const trustProxy = options.trustProxy || !!engine.options.ipHeader
+    const response = await engine.handle(nodeRequest(req, body), nodeConn(req, { trustProxy }))
 
     res.statusCode = response.status
     response.headers.forEach((value, key) => {
