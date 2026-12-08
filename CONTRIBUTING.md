@@ -14,7 +14,7 @@ The pre-commit hook formats staged files with Biome and restages the fixes. The 
 ## Changing the code
 
 1. Make your change with a test. Every bug fix gets a regression test and every new option gets a test.
-2. Run `bun run check`. If you touched a store, also run `bun run services && bun run test:services`. Before a release-affecting change, run `bun run build && bun run smoke && bun run validate`.
+2. Run `bun run check`. If you changed how reports read or compute, compare `bun run bench` before and after. If you touched a store, also run `bun run services && bun run test:services`. Before a release-affecting change, run `bun run build && bun run smoke && bun run validate`.
 3. If you changed behaviour, update `docs/USAGE.md`, `llms.txt` and the README together.
 4. Open a pull request that explains *why*, not just *what*.
 
@@ -24,7 +24,7 @@ If you change the browser script, check it in a real browser as well as in the t
 
 On a pull request or a push to `main`, the `ci` check always reports. You can also run the full suite from the Actions tab with "Run workflow".
 
-When the diff touches `src/`, `test/`, a TypeScript example, `scripts/`, the package manifest, the lockfile, the Docker files, Biome, the hooks, or a workflow, CI also runs format and lint, the typecheck and tests on Ubuntu, Windows and macOS, the store suite against real PostgreSQL and Redis, the package checks, and a Docker build. A change that is only documentation, issue templates, or the other-language HTTP examples skips those jobs, and `ci` still passes.
+When the diff touches `src/`, `test/`, `templates/`, `render.yaml`, `fly.toml`, a TypeScript example, `scripts/`, the package manifest, the lockfile, the Docker files, Biome, the hooks, or a workflow, CI also runs format and lint, the typecheck and tests on Ubuntu, Windows and macOS, the store suite against real PostgreSQL and Redis, the package checks, and a Docker build. A change that is only documentation, issue templates, or the other-language HTTP examples skips those jobs, and `ci` still passes.
 
 If you protect `main`, require the `ci` check. Requiring a job that is skipped for documentation would leave the pull request waiting.
 
@@ -32,4 +32,4 @@ CodeQL runs on those same code paths, and again every Monday, including when nob
 
 ## Good first contributions
 
-A new storage driver, a new example for another framework, a missing dimension, and documentation fixes.
+A new storage driver (check it with `checkStore`), a deployment template tried on a real account, a new example for another framework, a missing dimension, and documentation fixes.

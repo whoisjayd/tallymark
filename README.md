@@ -54,7 +54,7 @@ TALLYMARK_SECRET=$(openssl rand -hex 32) TALLYMARK_API_KEY=$(openssl rand -hex 2
 curl -H "Authorization: Bearer $TALLYMARK_API_KEY" "http://localhost:3000/api/summary?range=24h"
 ```
 
-The same server is a Cloudflare Worker or a Vercel function. See [Deploy](./docs/DEPLOYMENT.md).
+The same server is a Cloudflare Worker, a Vercel or Netlify function, or a Docker container. [One-click templates](./docs/DEPLOYMENT.md#one-click) cover Cloudflare, Vercel, Netlify and Render.
 
 ### Your own code
 

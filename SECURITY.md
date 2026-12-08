@@ -12,7 +12,8 @@ Only the latest released version is supported.
 
 **What Tallymark does protect**
 
-- The read API is off without `apiKey`, and keys are compared in constant time.
+- The read API is off without `apiKey` or `readKey`, only `apiKey` can import, and keys are compared in constant time.
+- The read API sends no CORS headers, so another website cannot read it from a visitor's browser.
 - `/collect` enforces a streamed 8 KB body limit, JSON validation, rate limiting, bot filtering, referrer-spam filtering, origin allow-lists, strict origin mode, and IP exclusion.
 - All SQL is parameterised. CSV export neutralises spreadsheet formula injection. Imported backups are validated line by line. Webhooks are signed with HMAC-SHA256.
 - Errors never leak internals to callers.
@@ -27,8 +28,9 @@ Only the latest released version is supported.
 
 ## Deployment checklist
 
-- [ ] `secret` and `apiKey` are long random values (`openssl rand -hex 32`) kept in a secret store, not in git, and never in client-side code.
-- [ ] `trustProxy` is on only behind Cloudflare, Vercel, or a proxy you control that overwrites client-supplied IP headers. Otherwise it is off.
+- [ ] Dashboards and teammates get `readKey`, not `apiKey`.
+- [ ] `secret`, `apiKey` and `readKey` are long random values (`openssl rand -hex 32`) kept in a secret store, not in git, and never in client-side code.
+- [ ] `trustProxy` is on only behind Cloudflare, Vercel, or a proxy you control that overwrites client-supplied IP headers. Otherwise it is off. Where the platform names its client-IP header, set `ipHeader` to it.
 - [ ] TLS is terminated in front (Caddy, nginx, your platform).
 - [ ] `allowedHosts` and `strictOrigin` are set to your own sites.
 - [ ] `onError` is wired to your logger or alerting.
