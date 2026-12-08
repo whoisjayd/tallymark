@@ -183,6 +183,11 @@ export interface TallymarkOptions {
   rateLimit?: { max: number; windowMs: number } | false
   /** Read client IP / geo from proxy headers (Cloudflare, Vercel, nginx). Default `true`. */
   trustProxy?: boolean
+  /**
+   * Read the visitor's IP from this header only, e.g. `fly-client-ip`. Use the one your
+   * platform sets itself, so a visitor cannot supply it. It replaces the usual proxy headers.
+   */
+  ipHeader?: string
   /** URL prefix the handler is mounted at, e.g. `/api/analytics`. Default `''`. */
   basePath?: string
   /** Delete events older than this many days when `prune()` runs. Default 0 = keep. */

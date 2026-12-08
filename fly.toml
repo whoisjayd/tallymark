@@ -1,0 +1,28 @@
+# Fly.io: this repository's Dockerfile with SQLite on a volume.
+#   fly launch --copy-config --no-deploy   # choose your own app name and region
+#   fly secrets set TALLYMARK_SECRET=$(openssl rand -hex 32) TALLYMARK_API_KEY=$(openssl rand -hex 24)
+#   fly deploy --ha=false                  # one machine: SQLite lives on one volume
+app = "tallymark"
+
+[env]
+  TALLYMARK_DB = "/data/tallymark.db"
+  TALLYMARK_IP_HEADER = "fly-client-ip"
+  TALLYMARK_RETENTION_DAYS = "395"
+
+[mounts]
+  source = "tallymark_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"

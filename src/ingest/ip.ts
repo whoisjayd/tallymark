@@ -1,3 +1,9 @@
+/** The address in one named header, for a platform that sets it itself. */
+export function namedIp(h: Headers, name: string): string | null {
+  const ip = h.get(name)?.split(',')[0]?.trim()
+  return ip && ip.length <= 128 ? ip : null
+}
+
 export function clientIp(h: Headers): string | null {
   const direct = h.get('cf-connecting-ip') ?? h.get('x-real-ip')
   const raw = direct ?? h.get('x-forwarded-for')?.split(',')[0]

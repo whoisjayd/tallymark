@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tallymark",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // The database is created for you by the deploy button. By hand:
+  // `npx wrangler d1 create tallymark`, then add its "database_id" here.
+  "d1_databases": [{ "binding": "DB", "database_name": "tallymark" }],
+  // Daily retention sweep.
+  "triggers": { "crons": ["0 3 * * *"] }
+}

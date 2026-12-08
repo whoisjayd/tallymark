@@ -83,7 +83,7 @@ export function createCollector(
     }
 
     const trust = o.trustProxy ?? true
-    const facts = describeRequest(req, info, trust)
+    const facts = describeRequest(req, info, trust, o.ipHeader)
     // A browser always sends a user agent. Without one it is a script.
     if (!facts.userAgent || isHeadless(req.headers)) return ignored('bot')
     const ip = facts.ip

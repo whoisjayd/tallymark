@@ -193,3 +193,25 @@ describe('netlify adapter', () => {
     expect(JSON.stringify(stored)).not.toContain('9.9.9.9')
   })
 })
+
+describe('ipHeader', () => {
+  test('only the named header decides the visitor', async () => {
+    const tm = make({ ipHeader: 'Fly-Client-IP', trustProxy: false })
+    const visit = (headers: Record<string, string>) =>
+      tm.handle(
+        new Request('http://x/collect', {
+          method: 'POST',
+          headers: { 'user-agent': UA, ...headers },
+          body: JSON.stringify({ url: 'https://example.com/' }),
+        }),
+      )
+    await visit({ 'fly-client-ip': '1.1.1.1', 'x-forwarded-for': '2.2.2.2' })
+    await visit({ 'fly-client-ip': '1.1.1.1', 'cf-connecting-ip': '3.3.3.3' })
+    await visit({ 'fly-client-ip': '4.4.4.4' })
+    expect(new Set((await tm.events('1h')).map((e) => e.visitor)).size).toBe(2)
+  })
+
+  test('a header name that is not one is a configuration error', () => {
+    expect(() => make({ ipHeader: 'not a header' })).toThrow('invalid ipHeader')
+  })
+})

@@ -18,6 +18,7 @@
  *   TALLYMARK_BLOCKED_USER_AGENTS (comma lists; IPs may be CIDR ranges)
  *   TALLYMARK_BATCH_MS   group inserts arriving within this many ms (0 = off)
  *   TALLYMARK_STRICT_ORIGIN=true · TALLYMARK_RETENTION_DAYS · TALLYMARK_TRUST_PROXY=true
+ *   TALLYMARK_IP_HEADER   the one header your platform puts the visitor's IP in
  *   TALLYMARK_WEBHOOK_URL + TALLYMARK_WEBHOOK_SECRET   forward every event to a third party
  */
 import { Database } from 'bun:sqlite'
@@ -120,12 +121,18 @@ const config: TallymarkOptions = {
   retentionDays: int('TALLYMARK_RETENTION_DAYS', 0),
   // Behind nginx / Caddy / Cloudflare? Set TALLYMARK_TRUST_PROXY=true.
   trustProxy,
+  ipHeader: env.TALLYMARK_IP_HEADER || undefined,
   forward: env.TALLYMARK_WEBHOOK_URL
     ? webhookSink({ url: env.TALLYMARK_WEBHOOK_URL, secret: env.TALLYMARK_WEBHOOK_SECRET })
     : undefined,
   onError: (error, { where }) =>
     console.error(`tallymark: ${where} failed:`, (error as Error)?.message ?? error),
 }
+// A header name that is not one would make every request fail.
+if (env.TALLYMARK_IP_HEADER && !/^[A-Za-z0-9-]+$/.test(env.TALLYMARK_IP_HEADER)) {
+  fail('TALLYMARK_IP_HEADER must be a header name')
+}
+
 let analytics: Tallymark
 try {
   analytics = createTallymark(config)
@@ -142,7 +149,9 @@ if (strictOrigin && !env.TALLYMARK_HOSTS) {
 const server = Bun.serve({
   port: int('PORT', 3000),
   fetch: (req, srv) =>
-    analytics.handle(req, { ip: trustProxy ? undefined : srv.requestIP(req)?.address }),
+    analytics.handle(req, {
+      ip: trustProxy || env.TALLYMARK_IP_HEADER ? undefined : srv.requestIP(req)?.address,
+    }),
 })
 console.log(`tallymark listening on ${server.url} · storage: ${where}`)
 

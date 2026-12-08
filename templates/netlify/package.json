@@ -1,0 +1,8 @@
+{
+  "name": "tallymark-netlify",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "tallymark": "^0.2.0"
+  }
+}

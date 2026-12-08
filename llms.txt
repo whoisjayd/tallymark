@@ -104,6 +104,10 @@ export default cloudflare<Env>((env) => ({
 
 `wrangler.toml` needs a `[[d1_databases]]` binding named `DB` and `[triggers] crons = ["0 3 * * *"]` for the retention sweep. Create secrets with `wrangler secret put SECRET` and `wrangler secret put API_KEY`. The table is created on first use. Location comes from `request.cf` automatically. Full file: `examples/frameworks/cloudflare.ts`.
 
+### Netlify, Render, Fly.io, Docker
+
+Netlify: `export default netlify(analytics)` from `tallymark/netlify`, with `export const config = { path: '/api/analytics/*' }` and `basePath: '/api/analytics'`. Deployable projects: `templates/` in the repository (cloudflare, vercel, netlify, docker); `render.yaml` and `fly.toml` at its root.
+
 ### Recipe 5: Express and Node
 
 ```ts
@@ -196,7 +200,8 @@ Dimensions: `path entry_page exit_page hostname referrer source channel utm_sour
 11. **Busy long-running servers** can wrap the store in `batchStore(store)` (from `tallymark`), or set `TALLYMARK_BATCH_MS=50` for the CLI. Never on Cloudflare Workers or other serverless hosts.
 12. **Give dashboards `readKey`**, not `apiKey`, and keep either one on a server.
 13. **Redact or skip with `beforeTrack`** (return `false`, or `{ path, props, value }`).
-14. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
+14. **Prefer `ipHeader`** (CLI: `TALLYMARK_IP_HEADER`) over `trustProxy` where the platform names its client-IP header, e.g. `fly-client-ip`.
+15. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
 
 ## Verify
 

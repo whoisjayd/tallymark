@@ -41,6 +41,8 @@ src/webhook.ts      webhookSink and signature verification
 src/cli.ts          `bunx tallymark`. The only file allowed to import `bun` or `bun:*`.
 test/               bun:test. stores.test.ts is the contract every store must pass.
 examples/           runnable, commented, type-checked
+templates/          deployable projects; each folder stands alone and installs tallymark from npm
+render.yaml, fly.toml  platform configs that build the Dockerfile
 docs/               HOW_IT_WORKS.md, USAGE.md, DEPLOYMENT.md
 llms.txt            integration guide for AI agents; ships in the package
 ```
@@ -93,6 +95,7 @@ Examples: `feat: add week and month buckets to timeseries`, `fix: count a visit 
 - **A store:** implement `EventStore` (or provide a `SqlDriver` or `RedisLike`). Export it from `stores/index.ts`. **Add it to the factory list in `test/stores.test.ts`**: that contract suite is what proves it correct.
 - **An endpoint:** an entry in `http/routes.ts`, a method in `client.ts`, the logic in `tallymark.ts` or `query/`, then docs, `llms.txt` and a test through `tm.handle(new Request(...))`.
 - **An adapter:** a thin wrapper over `tm.handle`; add it to `package.json` exports and to `scripts/smoke.ts`.
+- **A template:** it must work when its folder is copied out of the repo (deploy buttons do that), depend on the published package, and be listed in `docs/DEPLOYMENT.md`. `typecheck` covers it.
 - **An example:** it must import `tallymark` by name, be commented, run or at least type-check, and be listed in `examples/README.md` with how it is verified.
 
 ## Testing

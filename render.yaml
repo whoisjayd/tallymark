@@ -1,0 +1,27 @@
+# Render Blueprint: this repository's Dockerfile with a Render Postgres database.
+# SQLite is not used here because a free Render service has no persistent disk.
+services:
+  - type: web
+    name: tallymark
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: TALLYMARK_DB
+        fromDatabase:
+          name: tallymark-db
+          property: connectionString
+      - key: TALLYMARK_SECRET
+        generateValue: true
+      - key: TALLYMARK_API_KEY
+        generateValue: true
+      - key: TALLYMARK_TRUST_PROXY
+        value: "true"
+      - key: TALLYMARK_RETENTION_DAYS
+        value: "395"
+databases:
+  - name: tallymark-db
+    plan: free
+    # Only services in your Render account can connect.
+    ipAllowList: []
