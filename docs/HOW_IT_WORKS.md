@@ -15,7 +15,7 @@ This page explains what Tallymark records, how it counts people without cookies,
 
 | Field | Meaning |
 |---|---|
-| `type`, `name` | `pageview`, a custom `event` (and its name), or an `engagement` beacon (time on a page) |
+| `type`, `name` | `pageview`, a custom `event` (and its name), an `engagement` beacon (time on a page) or a `vital` report (Web Vitals) |
 | `ts` | When it happened, in milliseconds |
 | `visitor` | The anonymous daily hash |
 | `hostname`, `path` | Which site and page. No query string except campaign parameters. |
@@ -27,7 +27,7 @@ This page explains what Tallymark records, how it counts people without cookies,
 | `country`, `region`, `city`, `timezone` | From your host's headers. Coarse, never coordinates. |
 | `language` | The primary tag of `Accept-Language` |
 | `props`, `value` | Properties and a number you attached to a custom event |
-| `duration`, `scroll` | On `engagement` events: seconds on the page and how far it was scrolled |
+| `duration`, `scroll` | On `engagement` events: engaged milliseconds on the page and how far it was scrolled |
 
 An event never contains an IP address, a raw User-Agent, a cookie, or a user id.
 
@@ -68,6 +68,7 @@ The **channel** is derived from the source:
 |---|---|
 | Paid | `utm_medium` is `cpc`, `ppc`, `paid…`, `display`, `cpm`, `banner` or `retargeting` |
 | Email | `utm_medium` is `email` or `newsletter`, or `utm_source` is `email` or `newsletter`, or the referrer is a webmail host such as `mail.google.com` or `outlook.live.com` |
+| AI | The referrer, or `utm_source`, is an AI assistant (ChatGPT, Claude, Perplexity, Gemini, Copilot, DeepSeek, Mistral) |
 | Social | `utm_medium=social`, or the referrer is a known social site (Facebook, X, LinkedIn, Reddit, YouTube, Hacker News, …) |
 | Organic Search | The referrer is a known search engine (Google, Bing, DuckDuckGo, Yahoo, Baidu, Yandex, Ecosia, Brave, …). A lookalike such as `google.evil.com` stays a referral, and so do `news.google.com`, `maps.google.com` and similar services on a search engine's domain |
 | Referral | Any other referring site |
@@ -84,9 +85,15 @@ Engagement beacons are stored as events of their own type, but they are not page
 
 Without the script (for example, server-side tracking only), time on a page falls back to the gap to the visitor's next hit. The last page of a session has no next hit, so its time is unknown.
 
+## Web Vitals
+
+With `data-vitals="true"` the script measures LCP, CLS, INP, FCP and TTFB in the visitor's browser and sends them once, when the page is first hidden or left. Like engagement beacons, these reports never change visitor, pageview or event counts. `vitals()` returns the 75th percentile of each, rated against Google's thresholds. They are close to, but not identical with, Google's `web-vitals` library: INP is the slowest interaction rather than a high percentile, and in a single-page app everything is attributed to the page that was loaded first. A page opened in a background tab is not measured.
+
 ## Bots and noise
 
-A request is ignored when the User-Agent looks automated (crawlers, headless browsers, HTTP libraries, uptime monitors), when it carries `DNT: 1` or `Sec-GPC: 1` (turn this off with `respectDnt: false`), when it is a browser prefetch or prerender, when the IP is in `excludeIps`, when the referrer is on a spam list (`blockedReferrers` extends it), or when the host is not in `allowedHosts`. The browser script additionally does nothing in an automated browser (`navigator.webdriver`), on the loopback hosts `localhost`, `127.0.0.1` and `::1` unless you ask, or when `localStorage.tallymark_ignore = 'true'` (a way for you to exclude yourself). Other hostnames, including `localhost.com`, are recorded.
+A request is ignored when the User-Agent looks automated (crawlers, headless browsers including those named only in `Sec-CH-UA`, HTTP libraries, uptime monitors, AI fetchers, link-preview fetchers; `blockedUserAgents` extends it), when it carries `DNT: 1` or `Sec-GPC: 1` (turn this off with `respectDnt: false`), when it is a browser prefetch or prerender, when the IP is in `excludeIps`, when the referrer is on a spam list (`blockedReferrers` extends it), or when the host is not in `allowedHosts`. The browser script additionally does nothing in an automated browser (`navigator.webdriver`), on the loopback hosts `localhost`, `127.0.0.1` and `::1` unless you ask, or when `localStorage.tallymark_ignore = 'true'` (a way for you to exclude yourself). Other hostnames, including `localhost.com`, are recorded.
+
+None of this stops a bot that presents itself as an ordinary browser. Dropped hits are not stored; `onIgnored` lets you count them.
 
 ## Privacy
 

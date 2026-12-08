@@ -141,11 +141,13 @@ Three ideas are enough to use it:
 
 | What gets recorded | What you write |
 |---|---|
+| Form submissions | `data-tally="Name"` on the `<form>` |
 | Pageviews, including single-page-app navigation | Nothing. One `<script>` tag (or `<Analytics />`) does it. |
-| Referrer, UTM campaign, and channel (Direct, Organic Search, Referral, Social, Email, Paid, Campaign) | Nothing |
+| Referrer, UTM campaign, and channel (Direct, Organic Search, AI, Referral, Social, Email, Paid, Campaign) | Nothing |
 | Browser and version, OS, device, language, screen size | Nothing |
 | Country, region, city and timezone | Nothing, on Cloudflare or Vercel (read from their headers) |
 | Time on page and scroll depth | Nothing |
+| Core Web Vitals (LCP, CLS, INP, FCP, TTFB) | `data-vitals="true"` on the script tag |
 | Clicks on outbound links and file downloads | `data-outbound` or `data-downloads` on the script tag. Stored as `outbound` and `download`. |
 | Bots, Do-Not-Track, prefetches and your own IPs are skipped | Nothing |
 
@@ -180,6 +182,13 @@ Every question takes a time range (`'24h'`, `'7d'`, `'30d'`, … or `{ from, to 
 | Traffic over time, by hour, day, week or month | `timeseries()` |
 | The top values of anything, with time on page and scroll depth for pages | `top(dimension)` |
 | Where visitors drop off | `funnel([...steps])` |
+| A whole first screen in one call | `overview()` |
+| What rose or fell since the last period | `compareTop(dimension)` |
+| How each channel, page or country moved over time | `trends(dimension)` |
+| Which pages or devices are slow | `vitalsBy(dimension)` |
+| Which event properties exist | `properties()` |
+| How often each goal is reached | `goals([...goals])` |
+| How fast the site is for real visitors | `vitals()` |
 | The path each visitor took, step by step | `sessions()` |
 | The most common routes through the site | `journeys()` |
 | Who is on the site right now | `realtime()` |
@@ -202,6 +211,7 @@ Events go to a *store*. Memory is the default. Every store passes the same test 
 | `libsqlStore(client)` | Turso |
 | `upstashRestStore({ url, token })` | Upstash Redis over `fetch`, for any edge runtime |
 | `mirrorStore(primary, [backups])` | A live backup, or moving between stores |
+| `batchStore(store)` | A busy long-running server: groups inserts into [bulk writes](./docs/USAGE.md#batching-on-busy-sites) |
 | your own | Three methods: `insert`, `list`, `prune` |
 
 Back up and restore with `export()` / `import()` (or `/api/export.ndjson`), between any two stores. Send every event to a third party with `forward: webhookSink({ url, secret })`.

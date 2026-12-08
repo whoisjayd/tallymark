@@ -49,6 +49,8 @@ export type Dialect = 'sqlite' | 'postgres'
 export interface SqlDriver {
   /** Defaults to `sqlite`. */
   dialect?: Dialect
+  /** Most bound parameters one statement may carry. Default 999. */
+  maxParams?: number
   /** Run a write. Return the number of rows changed (0 if unknown). */
   run(sql: string, params: unknown[]): Promise<number>
   all<T = Record<string, unknown>>(sql: string, params: unknown[]): Promise<T[]>
@@ -189,7 +191,7 @@ const COLS = [
   'duration',
   'scroll',
 ]
-const INSERT_COLS = `(${COLS.join(', ')}) VALUES (${COLS.map(() => '?').join(',')})`
+const ROW = `(${COLS.map(() => '?').join(',')})`
 
 export function sqlStore(driver: SqlDriver): EventStore {
   const dialect = driver.dialect ?? 'sqlite'
@@ -227,43 +229,55 @@ export function sqlStore(driver: SqlDriver): EventStore {
     return ready
   }
 
+  const toParams = (e: TallymarkEvent): unknown[] => [
+    e.id,
+    e.ts,
+    e.type,
+    e.name,
+    e.visitor,
+    e.hostname,
+    e.path,
+    e.referrer,
+    e.referrerHost,
+    e.utm.source,
+    e.utm.medium,
+    e.utm.campaign,
+    e.utm.term,
+    e.utm.content,
+    e.browser,
+    e.browserVersion,
+    e.os,
+    e.osVersion,
+    e.device,
+    e.screen,
+    e.country,
+    e.region,
+    e.city,
+    e.timezone,
+    e.language,
+    Object.keys(e.props).length ? JSON.stringify(e.props) : null,
+    e.value,
+    e.duration,
+    e.scroll,
+  ]
+  const perStatement = Math.max(1, Math.floor((driver.maxParams ?? 999) / COLS.length))
+
+  const insertMany = async (events: TallymarkEvent[]) => {
+    await ensure()
+    const head = pg ? 'INSERT INTO tallymark_events' : 'INSERT OR IGNORE INTO tallymark_events'
+    const tail = pg ? ' ON CONFLICT (id) DO NOTHING' : ''
+    for (let i = 0; i < events.length; i += perStatement) {
+      const chunk = events.slice(i, i + perStatement)
+      await run(
+        `${head} (${COLS.join(', ')}) VALUES ${chunk.map(() => ROW).join(', ')}${tail}`,
+        chunk.flatMap(toParams),
+      )
+    }
+  }
+
   return {
-    async insert(e) {
-      await ensure()
-      const head = pg ? 'INSERT INTO tallymark_events' : 'INSERT OR IGNORE INTO tallymark_events'
-      const tail = pg ? ' ON CONFLICT (id) DO NOTHING' : ''
-      await run(`${head} ${INSERT_COLS}${tail}`, [
-        e.id,
-        e.ts,
-        e.type,
-        e.name,
-        e.visitor,
-        e.hostname,
-        e.path,
-        e.referrer,
-        e.referrerHost,
-        e.utm.source,
-        e.utm.medium,
-        e.utm.campaign,
-        e.utm.term,
-        e.utm.content,
-        e.browser,
-        e.browserVersion,
-        e.os,
-        e.osVersion,
-        e.device,
-        e.screen,
-        e.country,
-        e.region,
-        e.city,
-        e.timezone,
-        e.language,
-        Object.keys(e.props).length ? JSON.stringify(e.props) : null,
-        e.value,
-        e.duration,
-        e.scroll,
-      ])
-    },
+    insert: (e) => insertMany([e]),
+    insertMany,
     async list({ from, to, limit }: ListQuery) {
       await ensure()
       // Newest-first with LIMIT keeps the most recent rows, then we restore order.
@@ -302,6 +316,8 @@ export interface D1Like {
 
 export function d1Store(db: D1Like): EventStore {
   const driver: SqlDriver = {
+    // D1 rejects a statement with more than 100 bound parameters.
+    maxParams: 100,
     async run(sql, params) {
       const r = await db
         .prepare(sql)
@@ -410,6 +426,8 @@ export function postgresJsStore(sql: PostgresJsLike): EventStore {
 export interface RedisLike {
   /** Add one member with a score. */
   zadd(key: string, score: number, member: string): Promise<unknown>
+  /** Optional: add several members in one round trip. */
+  zaddMany?(key: string, entries: { score: number; member: string }[]): Promise<unknown>
   /** Members with `min <= score < max` (exclusive max), newest first, at most `count`. */
   zrangeByScoreRev(key: string, min: number, max: number, count: number): Promise<unknown[]>
   /** Remove members with `score < before`. Returns the number removed. */
@@ -422,13 +440,31 @@ export function redisStore(redis: RedisLike, options: { key?: string } = {}): Ev
     async insert(e) {
       await redis.zadd(key, e.ts, JSON.stringify(e))
     },
+    async insertMany(events) {
+      if (events.length === 0) return
+      if (redis.zaddMany) {
+        const entries = events.map((e) => ({ score: e.ts, member: JSON.stringify(e) }))
+        // Hosted Redis caps the size of one request.
+        for (let i = 0; i < entries.length; i += 100) {
+          await redis.zaddMany(key, entries.slice(i, i + 100))
+        }
+      } else {
+        for (const e of events) await redis.zadd(key, e.ts, JSON.stringify(e))
+      }
+    },
     async list({ from, to, limit }: ListQuery) {
       const raw = await redis.zrangeByScoreRev(key, from, to, limit ?? 500_000)
       const out: TallymarkEvent[] = []
+      // Members are unique by exact text, and another store may order the same
+      // event's keys differently, so a restore can add a second copy.
+      const seen = new Set<string>()
       for (const m of raw) {
         // Some clients (Upstash) auto-parse JSON members; others return strings.
         const e = typeof m === 'string' ? safeParse(m) : (m as TallymarkEvent)
-        if (e && typeof e === 'object' && typeof e.ts === 'number') out.push(e)
+        if (e && typeof e === 'object' && typeof e.ts === 'number' && !seen.has(e.id)) {
+          seen.add(e.id)
+          out.push(e)
+        }
       }
       return out.reverse()
     },
@@ -460,6 +496,7 @@ export function upstashStore(client: UpstashLike, options?: { key?: string }): E
   return redisStore(
     {
       zadd: (key, score, member) => client.zadd(key, { score, member }),
+      zaddMany: (key, entries) => client.zadd(key, ...entries),
       // With `rev`, Upstash takes (max, min). "(" makes the upper bound exclusive.
       zrangeByScoreRev: async (key, min, max, count) =>
         ((await client.zrange(key, `(${max}`, min, {
@@ -499,6 +536,7 @@ export function upstashRestStore(config: {
   return redisStore(
     {
       zadd: (key, score, member) => cmd('ZADD', key, score, member),
+      zaddMany: (key, entries) => cmd('ZADD', key, ...entries.flatMap((e) => [e.score, e.member])),
       zrangeByScoreRev: async (key, min, max, count) =>
         ((await cmd(
           'ZRANGE',
@@ -551,10 +589,18 @@ export function mirrorStore(
       }
     })
   }
+  const writeAll = async (store: EventStore, events: TallymarkEvent[]) => {
+    if (store.insertMany) await store.insertMany(events)
+    else for (const e of events) await store.insert(e)
+  }
   return {
     async insert(event: TallymarkEvent) {
       await primary.insert(event)
       await eachMirror((m) => m.insert(event))
+    },
+    async insertMany(events) {
+      await writeAll(primary, events)
+      await eachMirror((m) => writeAll(m, events))
     },
     list: (q: ListQuery) => primary.list(q),
     async prune(before) {
@@ -562,5 +608,68 @@ export function mirrorStore(
       await eachMirror((m) => m.prune?.(before))
       return n
     },
+  }
+}
+
+// ── Batching ────────────────────────────────────────────────────────────────
+
+/**
+ * Group commit for busy sites: hits that arrive within `maxWaitMs` of each other
+ * share one bulk write. `insert()` still resolves only once its event is stored,
+ * so nothing sits unsaved after a hit is accepted and there is no shutdown flush.
+ *
+ *   createTallymark({ store: batchStore(pgStore(pool)) })
+ *
+ * For long-running servers (Bun, Node, Docker). Not for Cloudflare Workers, which
+ * do not let one request finish another request's work. Hits that are awaited one
+ * after another cannot share a batch and each wait the full `maxWaitMs`.
+ */
+export function batchStore(
+  store: EventStore,
+  options: { maxSize?: number; maxWaitMs?: number } = {},
+): EventStore {
+  const maxSize = Math.max(1, options.maxSize ?? 100)
+  const maxWaitMs = Math.max(0, options.maxWaitMs ?? 50)
+  type Waiting = { event: TallymarkEvent; done: () => void; failed: (error: unknown) => void }
+  let queue: Waiting[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const flush = async () => {
+    clearTimeout(timer)
+    timer = undefined
+    const batch = queue
+    queue = []
+    if (batch.length === 0) return
+    if (store.insertMany) {
+      try {
+        await store.insertMany(batch.map((w) => w.event))
+        for (const w of batch) w.done()
+        return
+      } catch {
+        // One bad row fails a whole statement. Retry one by one so only that hit
+        // fails; stores ignore ids they already have.
+      }
+    }
+    // Together, not in turn: with the database down, one timeout each would stack up.
+    // `then` first: a store that throws before returning a promise must not leave hits hanging.
+    await Promise.all(
+      batch.map((w) =>
+        Promise.resolve()
+          .then(() => store.insert(w.event))
+          .then(w.done, w.failed),
+      ),
+    )
+  }
+
+  return {
+    insert: (event) =>
+      new Promise<void>((done, failed) => {
+        queue.push({ event, done, failed })
+        if (queue.length >= maxSize) void flush()
+        else timer ??= setTimeout(flush, maxWaitMs)
+      }),
+    insertMany: store.insertMany && ((events) => store.insertMany!(events)),
+    list: (q) => store.list(q),
+    prune: store.prune && ((before) => store.prune!(before)),
   }
 }

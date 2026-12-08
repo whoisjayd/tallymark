@@ -5,7 +5,7 @@ import { Redis } from '@upstash/redis'
 import { SQL } from 'bun'
 import { Pool } from 'pg'
 import type { EventStore, TallymarkEvent } from '../src'
-import { createTallymark, memoryStore } from '../src'
+import { batchStore, createTallymark, memoryStore } from '../src'
 import {
   bunSqliteStore,
   pgStore,
@@ -91,7 +91,9 @@ class FakeZSet {
 function fakeUpstashSdk(autoParse: boolean) {
   const z = new FakeZSet()
   return {
-    zadd: async (_k: string, m: { score: number; member: string }) => z.zadd(m.score, m.member),
+    zadd: async (_k: string, ...ms: { score: number; member: string }[]) => {
+      for (const m of ms) z.zadd(m.score, m.member)
+    },
     // The real SDK auto-deserialises JSON members; mimic both behaviours.
     zrange: async (
       _k: string,
@@ -112,8 +114,9 @@ function fakeUpstashRest() {
     const [cmd, ...a] = JSON.parse(init.body as string) as [string, ...any[]]
     calls.push([cmd, ...a])
     let result: unknown
-    if (cmd === 'ZADD') result = z.zadd(a[1], a[2])
-    else if (cmd === 'ZRANGE') result = z.rangeRev(a[1], a[2], a[a.indexOf('LIMIT') + 2])
+    if (cmd === 'ZADD') {
+      for (let i = 1; i < a.length; i += 2) result = z.zadd(a[i], a[i + 1])
+    } else if (cmd === 'ZRANGE') result = z.rangeRev(a[1], a[2], a[a.indexOf('LIMIT') + 2])
     else if (cmd === 'ZREMRANGEBYSCORE') result = z.remBelow(a[1], a[2])
     else return Response.json({ error: `unknown ${cmd}` }, { status: 400 })
     return Response.json({ result })
@@ -124,6 +127,7 @@ function fakeUpstashRest() {
 const factories: [string, () => EventStore | Promise<EventStore>][] = [
   ['memory', () => memoryStore()],
   ['bun:sqlite', () => bunSqliteStore(new Database(':memory:'))],
+  ['batchStore', () => batchStore(bunSqliteStore(new Database(':memory:')), { maxWaitMs: 1 })],
   ['postgres (PGlite)', () => pgStore(new PGlite())],
   [
     'postgres.js shape',
@@ -197,6 +201,15 @@ if (UP_URL) {
 }
 
 describe.each(factories)('EventStore contract: %s', (_name, make) => {
+  test('insertMany, where offered, stores every event once', async () => {
+    const s = await make()
+    if (!s.insertMany) return
+    await s.insertMany([ev(0), ev(1), ev(2)])
+    await s.insertMany([ev(2), ev(3)])
+    const got = await s.list({ from: 0, to: Number.MAX_SAFE_INTEGER })
+    expect(got.map((e) => e.id)).toEqual(['id0', 'id1', 'id2', 'id3'])
+  })
+
   test('list is [from, to) and oldest-first', async () => {
     const s = await make()
     for (const n of [3, 1, 2, 0, 4]) await s.insert(ev(n))

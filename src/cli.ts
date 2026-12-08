@@ -12,15 +12,24 @@
  *
  * Other env:
  *   PORT (3000) · TALLYMARK_SECRET · TALLYMARK_API_KEY
- *   TALLYMARK_ORIGINS, TALLYMARK_HOSTS, TALLYMARK_EXCLUDE_IPS, TALLYMARK_BLOCKED_REFERRERS (comma lists)
+ *   TALLYMARK_ORIGINS, TALLYMARK_HOSTS, TALLYMARK_EXCLUDE_IPS, TALLYMARK_EXCLUDE_PATHS,
+ *   TALLYMARK_EXCLUDE_COUNTRIES, TALLYMARK_BLOCKED_REFERRERS,
+ *   TALLYMARK_BLOCKED_USER_AGENTS (comma lists; IPs may be CIDR ranges)
+ *   TALLYMARK_BATCH_MS   group inserts arriving within this many ms (0 = off)
  *   TALLYMARK_STRICT_ORIGIN=true · TALLYMARK_RETENTION_DAYS · TALLYMARK_TRUST_PROXY=true
  *   TALLYMARK_WEBHOOK_URL + TALLYMARK_WEBHOOK_SECRET   forward every event to a third party
  */
 import { Database } from 'bun:sqlite'
 import { SQL } from 'bun'
-import { bunSqliteStore, memoryStore, postgresJsStore, upstashRestStore } from './stores.js'
-import { createTallymark } from './tallymark.js'
-import type { EventStore } from './types.js'
+import {
+  batchStore,
+  bunSqliteStore,
+  memoryStore,
+  postgresJsStore,
+  upstashRestStore,
+} from './stores.js'
+import { createTallymark, type Tallymark } from './tallymark.js'
+import type { EventStore, TallymarkOptions } from './types.js'
 import { webhookSink } from './webhook.js'
 
 const env = process.env
@@ -60,17 +69,21 @@ if (!env.TALLYMARK_API_KEY) {
 
 // ── storage ──────────────────────────────────────────────────────────────
 let store: EventStore
-let closeStore: () => void = () => {}
+let closeStore: () => unknown = () => {}
 let where: string
 
-const db = env.TALLYMARK_DB ?? './tallymark.db'
+// An empty value must not open SQLite's temporary database, which forgets everything.
+const db = env.TALLYMARK_DB || './tallymark.db'
+if (!env.UPSTASH_REDIS_REST_URL !== !env.UPSTASH_REDIS_REST_TOKEN) {
+  fail('set both UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN, or neither')
+}
 if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
   store = upstashRestStore({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
   where = 'upstash'
 } else if (/^postgres(ql)?:\/\//i.test(db)) {
   const pg = new SQL(db)
   store = postgresJsStore(pg)
-  closeStore = () => void pg.close()
+  closeStore = () => pg.close()
   where = 'postgres'
 } else if (db === ':memory:') {
   store = memoryStore()
@@ -88,15 +101,22 @@ if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
 // ── engine ───────────────────────────────────────────────────────────────
 const trustProxy = bool('TALLYMARK_TRUST_PROXY')
 const strictOrigin = bool('TALLYMARK_STRICT_ORIGIN')
+const batchMs = int('TALLYMARK_BATCH_MS', 0)
+if (batchMs > 0) store = batchStore(store, { maxWaitMs: batchMs })
 
-const analytics = createTallymark({
+const config: TallymarkOptions = {
   store,
   secret: env.TALLYMARK_SECRET,
   apiKey: env.TALLYMARK_API_KEY,
   allowedOrigins: list(env.TALLYMARK_ORIGINS) ?? '*',
   allowedHosts: list(env.TALLYMARK_HOSTS),
   excludeIps: list(env.TALLYMARK_EXCLUDE_IPS),
+  excludePaths: list(env.TALLYMARK_EXCLUDE_PATHS),
+  excludeCountries: list(env.TALLYMARK_EXCLUDE_COUNTRIES),
+  onTruncated: ({ limit }) =>
+    console.warn(`tallymark: a report left out events beyond the newest ${limit}`),
   blockedReferrers: list(env.TALLYMARK_BLOCKED_REFERRERS),
+  blockedUserAgents: list(env.TALLYMARK_BLOCKED_USER_AGENTS),
   strictOrigin,
   retentionDays: int('TALLYMARK_RETENTION_DAYS', 0),
   // Behind nginx / Caddy / Cloudflare? Set TALLYMARK_TRUST_PROXY=true.
@@ -106,7 +126,13 @@ const analytics = createTallymark({
     : undefined,
   onError: (error, { where }) =>
     console.error(`tallymark: ${where} failed:`, (error as Error)?.message ?? error),
-})
+}
+let analytics: Tallymark
+try {
+  analytics = createTallymark(config)
+} catch (error) {
+  analytics = fail((error as Error).message)
+}
 
 if (strictOrigin && !env.TALLYMARK_HOSTS) {
   fail('TALLYMARK_STRICT_ORIGIN=true requires TALLYMARK_HOSTS')
@@ -134,7 +160,7 @@ const shutdown = async () => {
   if (stopping) return
   stopping = true
   await server.stop()
-  closeStore()
+  await closeStore()
   process.exit(0)
 }
 process.on('SIGTERM', shutdown)

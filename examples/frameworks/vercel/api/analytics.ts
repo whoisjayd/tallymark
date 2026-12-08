@@ -7,7 +7,9 @@ import { vercel } from 'tallymark/vercel'
 
 // Upstash Redis over plain fetch: no SDK, no connection pool, built for serverless.
 // Add the Upstash integration in the Vercel dashboard and these variables appear.
-const analytics = createTallymark({
+// Exported so the cron in ./analytics-cron.ts prunes this same store.
+export const analytics = createTallymark({
+  retentionDays: 395,
   store: upstashRestStore({
     url: process.env.UPSTASH_REDIS_REST_URL!,
     token: process.env.UPSTASH_REDIS_REST_TOKEN!,

@@ -59,9 +59,12 @@ export function webhookSink(options: WebhookOptions): (event: TallymarkEvent) =>
           body,
           signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
         })
+        // An unread body keeps the connection open on some runtimes.
+        await res.body?.cancel().catch(() => {})
         if (res.ok) return
         lastError = new Error(`webhook responded ${res.status}`)
-        if (res.status < 500) break // 4xx will not get better on retry
+        // Other 4xx will not get better; a timeout or rate limit might.
+        if (res.status < 500 && res.status !== 408 && res.status !== 429) break
       } catch (error) {
         lastError = error
       }

@@ -12,8 +12,8 @@
 #   Tallymark works out browser, OS, device and country from the request it receives. If your backend sends
 #   the hit, that request is YOURS, so without these two headers every visitor would look like your server.
 #   Forward the real values from the request you are handling. (The server must run with
-#   TALLYMARK_TRUST_PROXY=true, or trustProxy: true, to read X-Forwarded-For.) If you cannot, the hit is
-#   still recorded, as an anonymous visitor with no device or location.
+#   TALLYMARK_TRUST_PROXY=true, or trustProxy: true, to read X-Forwarded-For.) Without a browser's User-Agent the hit is
+#   ignored as a bot: HTTP libraries are not visitors.
 #
 # Responses
 #   202  accepted, OR deliberately ignored (bot, Do-Not-Track, your own IP). Ignored hits are not errors.

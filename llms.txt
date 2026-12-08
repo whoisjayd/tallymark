@@ -1,6 +1,6 @@
 # tallymark
 
-> Privacy-first, cookieless web analytics as a TypeScript library, an HTTP API, and a 4 KB browser script. It counts visitors, pageviews, sources, devices, locations, custom events, time on page and visitor paths, and stores nothing that identifies a person. Zero runtime dependencies. ESM only. License: AGPL-3.0-only.
+> Privacy-first, cookieless web analytics as a TypeScript library, an HTTP API, and a browser script under 6 KB. It counts visitors, pageviews, sources, devices, locations, custom events, time on page and visitor paths, and stores nothing that identifies a person. Zero runtime dependencies. ESM only. License: AGPL-3.0-only.
 
 Read this file first. It tells you which integration to pick, gives copy-exact code for each supported platform, the rules to follow, and how to verify the result. After `npm i tallymark` the same file, the docs and runnable examples are on disk at `node_modules/tallymark/llms.txt`, `node_modules/tallymark/docs/` and `node_modules/tallymark/examples/`.
 
@@ -169,15 +169,15 @@ await tm.trackRequest(request, { name: 'Subscribe', props: { plan: 'free' }, val
 await tm.track({ url, name: 'Purchase', props: { sku: 'A1' }, value: 49 })                 // no request available (a webhook)
 ```
 
-Properties are flat (strings, numbers, booleans), at most 20. Links to other sites and file downloads become `outbound` and `download` events when the script tag has `data-outbound="true"` or `data-downloads="true"`.
+Properties are flat (strings, numbers, booleans), at most 20. Put `data-tally` on a `<form>` to count submissions. Hash routers need `data-hash="true"` (`<Analytics hash />` in React). Keep private areas out with `excludePaths: ['/admin*']`. The names `pageview`, `engagement` and `web-vitals` are reserved. Add `data-vitals="true"` to the script tag (or `<Analytics vitals />`) to collect Core Web Vitals. Links to other sites and file downloads become `outbound` and `download` events when the script tag has `data-outbound="true"` or `data-downloads="true"`.
 
 ## Reading the numbers
 
-Over HTTP (needs the API key): `GET /api/summary`, `/api/compare`, `/api/timeseries`, `/api/top?by=<dimension>`, `/api/funnel?steps=/pricing,event:Signup`, `/api/sessions`, `/api/journeys`, `/api/realtime`, `/api/events`, `/api/export.csv`, `/api/export.ndjson`. Add `?range=1h|24h|7d|30d|90d|365d` and filters such as `&country=DE&device=mobile&prop:plan=pro`.
+Over HTTP (needs the API key): `GET /api/summary`, `/api/overview` (totals, series and top lists in one call), `/api/compare`, `/api/timeseries`, `/api/top?by=<dimension>`, `/api/funnel?steps=/pricing,event:Signup`, `/api/goals?goals=/thanks,event:Signup`, `/api/vitals` (`?by=path`), `/api/properties`, `/api/top?by=path&compare=true`, `/api/timeseries?by=channel`, `/api/sessions`, `/api/journeys`, `/api/realtime`, `/api/events`, `/api/export.csv`, `/api/export.ndjson`. Add `?range=1h|24h|7d|30d|90d|365d` and filters such as `&country=DE&device=mobile&prop:plan=pro`.
 
-In code: `tm.summary(range, filters)`, `tm.compare`, `tm.timeseries`, `tm.top(dimension, range, filters, limit)`, `tm.funnel(steps, range)`, `tm.sessions`, `tm.journeys`, `tm.realtime`.
+In code: `tm.summary(range, filters)`, `tm.overview`, `tm.compare`, `tm.timeseries`, `tm.top(dimension, range, filters, limit)`, `tm.funnel(steps, range)`, `tm.goals(goals, range)`, `tm.vitals(range)`, `tm.vitalsBy`, `tm.compareTop`, `tm.trends`, `tm.properties`, `tm.sessions`, `tm.journeys`, `tm.realtime`.
 
-Dimensions: `path entry_page exit_page hostname referrer source channel utm_source utm_medium utm_campaign utm_term utm_content country continent region city timezone language browser browser_version os os_version device screen event weekday hour` and `prop:<name>` for any custom property. `top('event')` and `top('prop:plan')` count events and add up their `value`. Never call the read API from browser code: the API key is a secret.
+Dimensions: `path entry_page exit_page hostname referrer source channel utm_source utm_medium utm_campaign utm_term utm_content country continent region city timezone language browser browser_version os os_version device screen event weekday hour` and `prop:<name>` for any custom property. `top('event')` and `top('prop:plan')` count events and add up their `value`. A filter value may end in `*` (prefix) or start with `!` (exclude), and may be a list (repeat the query parameter). `excludeIps` accepts CIDR ranges and `excludeCountries` takes ISO codes. Never call the read API from browser code: the API key is a secret.
 
 ## Rules
 
@@ -191,7 +191,8 @@ Dimensions: `path entry_page exit_page hostname referrer source channel utm_sour
 8. **Serve the script first-party** (same origin or a path on the site's own domain, such as `/analytics/script.js`) to avoid blocklists.
 9. **ESM only.** Use `import`, not `require`.
 10. **Restrict writes** with `allowedHosts: ['example.com']` and `strictOrigin: true` so other sites cannot add to the numbers.
-11. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
+11. **Busy long-running servers** can wrap the store in `batchStore(store)` (from `tallymark`), or set `TALLYMARK_BATCH_MS=50` for the CLI. Never on Cloudflare Workers or other serverless hosts.
+12. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
 
 ## Verify
 
@@ -209,7 +210,7 @@ curl -fsS -H "Authorization: Bearer $KEY" "$BASE/api/summary?range=1h"    # "pag
 
 | Symptom | Cause and fix |
 |---|---|
-| `/collect` answers 202 but nothing is stored | The hit was deliberately ignored: a bot-like User-Agent (curl, scripts), `DNT`/`Sec-GPC`, an excluded IP, a host not in `allowedHosts`, or referrer spam. Test with a browser-like User-Agent. In code, `track()` returns `{ ok: false, reason }`. |
+| `/collect` answers 202 but nothing is stored | The hit was deliberately ignored: a bot-like User-Agent (curl, scripts), `DNT`/`Sec-GPC`, an excluded IP, a host not in `allowedHosts`, referrer spam, or a `blockedUserAgents` match (`onIgnored` reports which). Test with a browser-like User-Agent. In code, `track()` returns `{ ok: false, reason }`. |
 | The script sends nothing on localhost | Intended for `localhost`, `127.0.0.1` and `::1` only. Add `data-localhost="true"` while developing. Other hostnames, including `localhost.com`, are recorded. |
 | Nothing is sent from an automated browser | Intended. The script ignores `navigator.webdriver`. |
 | Every route is 404 | `basePath` does not match the mount path, or the catch-all route file is missing. |

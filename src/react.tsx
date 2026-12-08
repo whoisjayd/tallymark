@@ -8,6 +8,10 @@ export interface AnalyticsProps {
   outbound?: boolean
   downloads?: boolean
   localhost?: boolean
+  /** Report Core Web Vitals. */
+  vitals?: boolean
+  /** Count `#/route` changes, for hash routers. */
+  hash?: boolean
 }
 
 declare global {
@@ -24,7 +28,7 @@ declare global {
  * Route changes are picked up automatically (History API), including the
  * Next.js App Router and React Router.
  */
-export function Analytics({ api, outbound, downloads, localhost }: AnalyticsProps) {
+export function Analytics({ api, outbound, downloads, localhost, vitals, hash }: AnalyticsProps) {
   useEffect(() => {
     // StrictMode mounts twice in development; load the script only once.
     if (document.querySelector('script[data-tallymark]')) return
@@ -36,8 +40,10 @@ export function Analytics({ api, outbound, downloads, localhost }: AnalyticsProp
     if (outbound) s.dataset.outbound = 'true'
     if (downloads) s.dataset.downloads = 'true'
     if (localhost) s.dataset.localhost = 'true'
+    if (vitals) s.dataset.vitals = 'true'
+    if (hash) s.dataset.hash = 'true'
     document.head.append(s)
-  }, [api, outbound, downloads, localhost])
+  }, [api, outbound, downloads, localhost, vitals, hash])
   return null
 }
 

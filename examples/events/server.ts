@@ -48,7 +48,7 @@ async function paymentWebhook() {
     props: { sku: 'A1', method: 'card' },
     value: 49,
     country: 'DE', //  you may know the country from the billing address
-    // ip / userAgent are optional: without them the hit counts as its own anonymous visitor.
+    // ip / userAgent are optional: without them, all such hits share one anonymous visitor per day.
   })
 }
 void paymentWebhook // shown for illustration; call it from your webhook route

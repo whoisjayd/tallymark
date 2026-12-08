@@ -1,5 +1,5 @@
-import { describeRequest } from './hit.js'
-import { isDimension, TOP_DIMENSIONS, toCsv } from './query.js'
+import { describeRequest, isHeadless, isPrefetch, isTimestamp } from './hit.js'
+import { isDimension, isPatternFilter, TOP_DIMENSIONS, toCsv } from './query.js'
 import { TRACKER } from './script.js'
 import type { Tallymark } from './tallymark.js'
 import type {
@@ -7,6 +7,7 @@ import type {
   Dimension,
   Filters,
   FunnelStep,
+  IgnoreReason,
   Interval,
   RangeInput,
   TopDimension,
@@ -97,10 +98,14 @@ export function timingSafeEqual(a: string, b: string): boolean {
  *   GET  /script.js        public    the browser tracker
  *   GET  /health           public    liveness
  *   GET  /api/summary      API key   totals, bounce rate, session length
+ *   GET  /api/overview     API key   totals, time series and top lists in one call
  *   GET  /api/timeseries   API key   visitors / pageviews over time
  *   GET  /api/top?by=path  API key   top pages, referrers, countries, ...
  *   GET  /api/compare      API key   this period vs. the previous one
  *   GET  /api/funnel       API key   ordered funnel (?steps=/pricing,event:Signup)
+ *   GET  /api/goals        API key   conversions (?goals=/thanks,event:Signup)
+ *   GET  /api/vitals       API key   75th percentile Core Web Vitals (?by=path)
+ *   GET  /api/properties   API key   custom property names and values
  *   GET  /api/sessions     API key   recent sessions with the pages and events in order
  *   GET  /api/journeys     API key   the most common routes through the site
  *   GET  /api/realtime     API key   visitors in the last 5 minutes
@@ -115,9 +120,16 @@ export function createHandler(
   onError: (error: unknown) => void,
 ) {
   const o = engine.options
-  const base = (o.basePath ?? '').replace(/\/$/, '')
+  // `stats`, `/stats` and `/stats/` all mean the same mount point.
+  const mount = (o.basePath ?? '').replace(/^\/+|\/+$/g, '')
+  const base = mount && `/${mount}`
   const respectDnt = o.respectDnt ?? true
-  const origins = o.allowedOrigins ?? '*'
+  // A browser sends a lower-case origin with no trailing slash; accept the list however typed.
+  const asOrigin = (v: string) => v.toLowerCase().replace(/\/+$/, '')
+  const origins =
+    !o.allowedOrigins || o.allowedOrigins === '*' || o.allowedOrigins.includes('*')
+      ? '*'
+      : o.allowedOrigins.map(asOrigin)
   const limiter =
     o.rateLimit === false
       ? null
@@ -142,10 +154,19 @@ export function createHandler(
       },
     })
 
+  const dropped = (reason: IgnoreReason) => {
+    try {
+      o.onIgnored?.(reason)
+    } catch (error) {
+      onError(error)
+    }
+  }
+
   async function collect(req: Request, info: ConnInfo): Promise<Response> {
     const cors = corsFor(req)
     const origin = req.headers.get('origin')
     if (origins !== '*' && origin && !origins.includes(origin)) {
+      dropped('origin')
       return json({ ok: false, error: 'origin' }, 403)
     }
     if (o.strictOrigin && o.allowedHosts) {
@@ -157,46 +178,53 @@ export function createHandler(
         /* unparseable = rejected below */
       }
       const allowed = o.allowedHosts.map((h) => h.toLowerCase().replace(/^www\./, ''))
-      if (!allowed.includes(host)) return json({ ok: false, error: 'origin' }, 403)
+      if (!allowed.includes(host)) {
+        dropped('origin')
+        return json({ ok: false, error: 'origin' }, 403)
+      }
     }
     // Ignored hits return 202, not an error: don't teach bots what tripped them,
     // and don't spam the visitor's console.
-    const ignored = (reason: string) => json({ ok: true, ignored: reason }, 202, cors)
+    const ignored = (reason: IgnoreReason) => {
+      dropped(reason)
+      return json({ ok: true, ignored: reason }, 202, cors)
+    }
 
     if (respectDnt && (req.headers.get('dnt') === '1' || req.headers.get('sec-gpc') === '1')) {
       return ignored('dnt')
     }
 
     // Browsers speculatively load pages the user may never see.
-    const purpose = (
-      req.headers.get('sec-purpose') ??
-      req.headers.get('purpose') ??
-      ''
-    ).toLowerCase()
-    if (purpose.includes('prefetch') || purpose.includes('prerender')) return ignored('prefetch')
+    if (isPrefetch(req.headers)) return ignored('prefetch')
+
+    const refused = (status: number, error: string, reason: IgnoreReason) => {
+      dropped(reason)
+      return json({ ok: false, error }, status, cors)
+    }
 
     const trust = o.trustProxy ?? true
     const facts = describeRequest(req, info, trust)
     // A browser always sends a user agent. Without one it is a script.
-    if (!facts.userAgent) return ignored('bot')
+    if (!facts.userAgent || isHeadless(req.headers)) return ignored('bot')
     const ip = facts.ip
     // No IP means no honest bucket key. A shared bucket would let one client
     // throttle everyone, so limit only when we can tell clients apart.
     if (limiter && ip && limiter.hit(ip, now())) {
+      dropped('rate_limited')
       return json({ ok: false, error: 'rate_limited' }, 429, { ...cors, 'retry-after': '60' })
     }
 
     const declared = Number(req.headers.get('content-length') ?? 0)
-    if (declared > MAX_BODY) return json({ ok: false, error: 'too_large' }, 413, cors)
+    if (declared > MAX_BODY) return refused(413, 'too_large', 'too_large')
     const text = await readBounded(req, MAX_BODY)
-    if (text === null) return json({ ok: false, error: 'too_large' }, 413, cors)
+    if (text === null) return refused(413, 'too_large', 'too_large')
 
     let body: Record<string, unknown>
     try {
       body = JSON.parse(text)
       if (!body || typeof body !== 'object') throw new Error()
     } catch {
-      return json({ ok: false, error: 'bad_json' }, 400, cors)
+      return refused(400, 'bad_json', 'invalid')
     }
 
     const result = await engine.track(
@@ -215,9 +243,11 @@ export function createHandler(
       info,
     )
     if (!result.ok) {
-      if (result.reason === 'invalid') return json({ ok: false, error: 'invalid' }, 422, cors)
-      if (result.reason === 'storage')
+      if (result.reason === 'invalid') return refused(422, 'invalid', 'invalid')
+      if (result.reason === 'storage') {
+        dropped('storage')
         return json({ ok: false, error: 'storage' }, 503, { ...cors, 'retry-after': '30' })
+      }
       return ignored(result.reason)
     }
     return json({ ok: true }, 202, cors)
@@ -248,8 +278,10 @@ export function createHandler(
   function parseFilters(p: URLSearchParams): Filters {
     const f: Filters = {}
     // Any dimension, including `prop:<name>`, can be used as a filter.
-    for (const [k, v] of p) {
-      if (v && isDimension(k)) f[k as Dimension] = v
+    // A repeated parameter (`country=US&country=DE`) matches any of its values.
+    for (const k of new Set(p.keys())) {
+      const values = p.getAll(k).filter(Boolean)
+      if (values.length && isDimension(k)) f[k] = values.length > 1 ? values : values[0]!
     }
     return f
   }
@@ -266,10 +298,31 @@ export function createHandler(
     switch (route) {
       case '/api/summary':
         return json({ ok: true, data: await engine.summary(range, filters) })
+      case '/api/overview': {
+        const limit = Number(p.get('limit') ?? 10)
+        return json({
+          ok: true,
+          data: await engine.overview(range, filters, {
+            limit: Number.isFinite(limit) ? limit : 10,
+            interval: parseInterval(p.get('interval')),
+          }),
+        })
+      }
       case '/api/timeseries': {
-        const i = p.get('interval')
-        const interval: Interval | undefined =
-          i === 'hour' || i === 'day' || i === 'week' || i === 'month' ? i : undefined
+        const interval = parseInterval(p.get('interval'))
+        const by = p.get('by')
+        if (by !== null) {
+          if (!isDimension(by)) return json({ ok: false, error: 'bad_dimension' }, 400)
+          ignoreOwnFilter(filters, by)
+          const limit = Number(p.get('limit') ?? 5)
+          return json({
+            ok: true,
+            data: await engine.trends(by, range, filters, {
+              limit: Number.isFinite(limit) ? limit : 5,
+              interval,
+            }),
+          })
+        }
         return json({ ok: true, data: await engine.timeseries(range, filters, interval) })
       }
       case '/api/top': {
@@ -277,13 +330,11 @@ export function createHandler(
         if (!by || !(TOP_DIMENSIONS.includes(by) || isDimension(by))) {
           return json({ ok: false, error: 'bad_dimension', allowed: TOP_DIMENSIONS }, 400)
         }
-        // A dimension can't also be its own filter, or the answer is one row.
-        if (by !== 'entry_page' && by !== 'exit_page') delete filters[by as Dimension]
+        if (by !== 'entry_page' && by !== 'exit_page') ignoreOwnFilter(filters, by as Dimension)
         const limit = Number(p.get('limit') ?? 10)
-        return json({
-          ok: true,
-          data: await engine.top(by, range, filters, Number.isFinite(limit) ? limit : 10),
-        })
+        const max = Number.isFinite(limit) ? limit : 10
+        const report = p.get('compare') === 'true' ? engine.compareTop : engine.top
+        return json({ ok: true, data: await report(by, range, filters, max) })
       }
       case '/api/compare':
         return json({ ok: true, data: await engine.compare(range, filters) })
@@ -295,6 +346,28 @@ export function createHandler(
             400,
           )
         return json({ ok: true, data: await engine.funnel(steps, range, filters) })
+      }
+      case '/api/goals': {
+        const goals = parseSteps(p.get('goals'), 1)
+        if (!goals)
+          return json(
+            { ok: false, error: 'bad_goals', hint: 'goals=/thanks,event:Signup (1-10 goals)' },
+            400,
+          )
+        return json({ ok: true, data: await engine.goals(goals, range, filters) })
+      }
+      case '/api/vitals': {
+        const by = p.get('by')
+        if (by === null) return json({ ok: true, data: await engine.vitals(range, filters) })
+        if (!isDimension(by)) return json({ ok: false, error: 'bad_dimension' }, 400)
+        const limit = Number(p.get('limit') ?? 10)
+        const max = Number.isFinite(limit) ? limit : 10
+        return json({ ok: true, data: await engine.vitalsBy(by, range, filters, max) })
+      }
+      case '/api/properties': {
+        const limit = Number(p.get('limit') ?? 10)
+        const max = Number.isFinite(limit) ? limit : 10
+        return json({ ok: true, data: await engine.properties(range, filters, max) })
       }
       case '/api/export.ndjson':
         return new Response(await engine.export(range, filters), {
@@ -323,7 +396,7 @@ export function createHandler(
         })
       }
       case '/api/realtime':
-        return json({ ok: true, data: await engine.realtime() })
+        return json({ ok: true, data: await engine.realtime(5, filters) })
       case '/api/events': {
         const raw = Number(p.get('limit') ?? 100)
         // `-1` is truthy, so `n || fallback` would pass it through. Postgres then
@@ -370,8 +443,8 @@ export function createHandler(
           ? await collect(req, info)
           : json({ ok: false }, 405, { allow: 'POST, OPTIONS' })
       }
-      if (route === '/script.js' && req.method === 'GET') {
-        return new Response(TRACKER, {
+      if (route === '/script.js' && (req.method === 'GET' || req.method === 'HEAD')) {
+        return new Response(req.method === 'HEAD' ? null : TRACKER, {
           headers: {
             'content-type': 'application/javascript; charset=utf-8',
             'cache-control': 'public, max-age=86400',
@@ -400,14 +473,27 @@ export function createHandler(
   }
 }
 
+/**
+ * An exact filter on the grouped dimension would leave one row, so it is ignored.
+ * A pattern such as `path=/docs/*`, an exclusion or a list still narrows the result.
+ */
+function ignoreOwnFilter(filters: Filters, by: Dimension): void {
+  const own = filters[by]
+  if (typeof own === 'string' && !isPatternFilter(own)) delete filters[by]
+}
+
+function parseInterval(v: string | null): Interval | undefined {
+  return v === 'hour' || v === 'day' || v === 'week' || v === 'month' ? v : undefined
+}
+
 function toMs(v: string | null): number | null {
   if (!v) return null
   const n = /^\d+$/.test(v) ? Number(v) : Date.parse(v)
-  return Number.isFinite(n) ? n : null
+  return isTimestamp(n) ? n : null
 }
 
-/** `steps=/pricing,/docs/*,event:Signup` -> steps. 2 to 10 steps. */
-function parseSteps(v: string | null): FunnelStep[] | null {
+/** `steps=/pricing,/docs/*,event:Signup` -> steps. `min` to 10 of them. */
+function parseSteps(v: string | null, min = 2): FunnelStep[] | null {
   if (!v) return null
   const steps = v.split(',').map((s): FunnelStep | null => {
     const t = s.trim()
@@ -415,6 +501,6 @@ function parseSteps(v: string | null): FunnelStep[] | null {
     if (t.startsWith('/')) return { path: t }
     return null
   })
-  if (steps.length < 2 || steps.length > 10 || steps.some((s) => s === null)) return null
+  if (steps.length < min || steps.length > 10 || steps.some((s) => s === null)) return null
   return steps as FunnelStep[]
 }

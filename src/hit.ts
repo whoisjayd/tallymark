@@ -16,14 +16,23 @@ export interface UaInfo {
   bot: boolean
 }
 
-// `(?<!cu)` keeps phone brands such as Cubot. `bot` still matches Googlebot and bingbot.
+// `bot` must end a word, so a device called Abbott counts. `(?<!cu)` keeps Cubot phones.
 const BOT =
-  /(?<!cu)bot|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|facebookexternalhit|embedly|curl\/|wget|python-|httpclient|okhttp|monitor|uptime|pingdom|axios|node-fetch|undici|go-http|java\/|libwww|scrapy|phantomjs|selenium|puppeteer|playwright/i
+  /(?<!cu)bot(?![a-z])|botify|externalagent|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|facebookexternalhit|embedly|curl\/|wget|python-|httpclient|okhttp|monitor|uptime|pingdom|axios|node-fetch|undici|go-http|java\/|libwww|scrapy|phantomjs|selenium|puppeteer|playwright|google-inspectiontool|mediapartners-google|apis-google|feedfetcher|chatgpt-user|claude-user|perplexity-user|mistralai-user|meta-externalfetcher|aiohttp|postmanruntime|insomnia\/|gtmetrix|ptst\/|nutch|http-client|^python\/|^whatsapp\//i
 
 const BROWSERS: Array<[name: string, pattern: RegExp]> = [
   ['Edge', /Edg(?:e|A|iOS)?\/(\d+)/],
   ['Opera', /OPR\/(\d+)/],
   ['Samsung Internet', /SamsungBrowser\/(\d+)/],
+  ['Vivaldi', /Vivaldi\/(\d+)/],
+  ['Yandex', /YaBrowser\/(\d+)/],
+  ['UC Browser', /UCBrowser\/(\d+)/],
+  ['Huawei Browser', /HuaweiBrowser\/(\d+)/],
+  ['Mi Browser', /MiuiBrowser\/(\d+)/],
+  // In-app browsers also claim to be Chrome or Safari, so they are matched first.
+  ['Instagram', /Instagram (\d+)/],
+  ['Facebook', /FBAV\/(\d+)/],
+  ['Google App', /GSA\/(\d+)/],
   ['Firefox', /(?:Firefox|FxiOS)\/(\d+)/],
   ['Chrome', /(?:Chrome|CriOS)\/(\d+)/],
   ['Safari', /Version\/(\d+).*Safari/],
@@ -92,11 +101,19 @@ export interface ParsedUrl {
   utm: Utm
 }
 
-const stripWww = (h: string) => h.replace(/^www\./, '').toLowerCase()
+// `a.com.` is the same site as `a.com`.
+const stripWww = (h: string) =>
+  h
+    .replace(/^www\./, '')
+    .replace(/\.$/, '')
+    .toLowerCase()
+
+/** PostgreSQL rejects NUL in text, and one such value must not fail a write. */
+export const stripNul = (v: string) => v.replaceAll('\u0000', '')
 
 const clean = (v: string | null, max = 120): string | null => {
   if (!v) return null
-  const t = v.trim().slice(0, max)
+  const t = stripNul(v).trim().slice(0, max)
   return t === '' ? null : t
 }
 
@@ -168,7 +185,7 @@ const val = (v: string | null | undefined, max = 80): string | null => {
   } catch {
     /* keep raw */
   }
-  s = s.trim().slice(0, max)
+  s = stripNul(s).trim().slice(0, max)
   return s === '' ? null : s
 }
 
@@ -305,9 +322,10 @@ export function sanitizeProps(input: unknown): Props {
   for (const [k, v] of Object.entries(input)) {
     if (n >= MAX_PROPS) break
     if (k.length === 0 || k.length > MAX_PROP_KEY) continue
-    if (typeof v === 'string') out[k] = v.slice(0, MAX_PROP_VALUE)
-    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
-    else if (typeof v === 'boolean') out[k] = v
+    const key = stripNul(k)
+    if (typeof v === 'string') out[key] = stripNul(v).slice(0, MAX_PROP_VALUE)
+    else if (typeof v === 'number' && Number.isFinite(v)) out[key] = v
+    else if (typeof v === 'boolean') out[key] = v
     else continue
     n++
   }
@@ -318,6 +336,22 @@ export function sanitizeProps(input: unknown): Props {
 export function primaryLanguage(header: string | null | undefined): string | null {
   const tag = header?.split(',')[0]?.split(';')[0]?.trim()
   return tag && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/.test(tag) ? tag : null
+}
+
+// ── Web Vitals ───────────────────────────────────────────────────────────
+
+/** Metric and the largest believable value: milliseconds, except the unitless CLS. */
+const VITAL_MAX = { lcp: 600_000, cls: 100, inp: 600_000, fcp: 600_000, ttfb: 600_000 }
+
+/** Keep only known metrics with plausible numbers. Anything else is dropped. */
+export function sanitizeVitals(input: unknown): Props {
+  const out: Props = {}
+  if (!input || typeof input !== 'object') return out
+  for (const [name, max] of Object.entries(VITAL_MAX)) {
+    const v = (input as Record<string, unknown>)[name]
+    if (typeof v === 'number' && v >= 0 && v <= max) out[name] = Math.round(v * 10_000) / 10_000
+  }
+  return out
 }
 
 // ── Screen size and continents ──────────────────────────────────────────────
@@ -363,6 +397,101 @@ export interface RequestFacts {
   city: string | null
   timezone: string | null
 }
+
+/** A browser or router loading a page the visitor may never open. */
+export function isPrefetch(h: Headers): boolean {
+  if (h.has('next-router-prefetch')) return true
+  return /prefetch|prerender/i.test(h.get('sec-purpose') ?? h.get('purpose') ?? '')
+}
+
+/** `::ffff:1.2.3.4` is how a dual-stack socket reports the IPv4 address `1.2.3.4`. */
+export const plainIp = (ip: string) => ip.replace(/^::ffff:(?=\d+\.)/i, '')
+
+/** An address as a number and its width, or null if it is not an IP. */
+function ipNumber(ip: string): [value: bigint, bits: number] | null {
+  const v4 = (s: string) => {
+    const parts = s.split('.')
+    if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255))
+      return null
+    return parts.reduce((n, p) => (n << 8n) | BigInt(p), 0n)
+  }
+  if (!ip.includes(':')) {
+    const n = v4(ip)
+    return n === null ? null : [n, 32]
+  }
+  let text = ip.split('%')[0]!
+  const tail = text.slice(text.lastIndexOf(':') + 1)
+  if (tail.includes('.')) {
+    const n = v4(tail)
+    if (n === null) return null
+    text = `${text.slice(0, -tail.length)}${(n >> 16n).toString(16)}:${(n & 0xffffn).toString(16)}`
+  }
+  const halves = text.split('::')
+  const head = halves[0] ? halves[0].split(':') : []
+  const rest = halves[1] ? halves[1].split(':') : []
+  const zeros = 8 - head.length - rest.length
+  if (halves.length > 2 || (halves.length === 2 ? zeros < 1 : zeros !== 0)) return null
+  const groups = [...head, ...Array<string>(halves.length === 2 ? zeros : 0).fill('0'), ...rest]
+  if (groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null
+  return [groups.reduce((n, g) => (n << 16n) | BigInt(`0x${g}`), 0n), 128]
+}
+
+/** Test addresses against exact IPs and CIDR ranges. Throws on a malformed range. */
+export function ipMatcher(rules: string[]): (ip: string) => boolean {
+  const exact = new Set<string>()
+  const ranges: [value: bigint, bits: number, shift: bigint][] = []
+  for (const rule of rules) {
+    const [typed = '', prefix, extra] = rule.trim().split('/')
+    const address = plainIp(typed)
+    // A prefix on an IPv4-mapped address counts the 96 bits in front of the IPv4 part.
+    const mapped = address === typed ? 0 : 96
+    const parsed = ipNumber(address)
+    if (prefix === undefined) {
+      exact.add(address.toLowerCase())
+      if (parsed) ranges.push([parsed[0], parsed[1], 0n])
+      continue
+    }
+    const length = /^\d{1,3}$/.test(prefix) ? Number(prefix) - mapped : -1
+    if (!parsed || extra !== undefined || length < 0 || length > parsed[1]) {
+      throw new Error(`invalid IP range: ${rule}`)
+    }
+    const shift = BigInt(parsed[1] - length)
+    ranges.push([parsed[0] >> shift, parsed[1], shift])
+  }
+  return (input) => {
+    const ip = plainIp(input)
+    if (exact.has(ip.toLowerCase())) return true
+    const parsed = ipNumber(ip)
+    return (
+      !!parsed &&
+      ranges.some(([value, bits, shift]) => bits === parsed[1] && parsed[0] >> shift === value)
+    )
+  }
+}
+
+/** Exact match, or a prefix match when the pattern ends in `*`. */
+export const matchesPattern = (value: string, pattern: string) =>
+  pattern.endsWith('*') ? value.startsWith(pattern.slice(0, -1)) : value === pattern
+
+/**
+ * Write a path pattern the way stored paths are written (percent-encoded, single
+ * slashes, no trailing slash), so `/café/` matches the stored `/caf%C3%A9`.
+ */
+export function pathPattern(pattern: string): string {
+  const star = pattern.endsWith('*')
+  const body = star ? pattern.slice(0, -1) : pattern
+  if (!body.startsWith('/')) return pattern
+  const safe = body.replaceAll('?', '%3F').replaceAll('#', '%23')
+  let path = new URL(`http://localhost${safe}`).pathname.replace(/\/{2,}/g, '/')
+  if (!star && path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
+  return star ? `${path}*` : path
+}
+
+/** The widest timestamp a `Date` can hold. Anything beyond it cannot be formatted or stored. */
+export const isTimestamp = (ts: number) => Number.isFinite(ts) && Math.abs(ts) <= 8.64e15
+
+/** Headless Chrome can fake its User-Agent while still announcing itself in client hints. */
+export const isHeadless = (h: Headers) => /headless/i.test(h.get('sec-ch-ua') ?? '')
 
 /**
  * Read the visitor's IP, User-Agent, language and location from a request. The one

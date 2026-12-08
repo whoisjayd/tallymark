@@ -1,14 +1,22 @@
 import {
   describeRequest,
+  ipMatcher,
+  isHeadless,
+  isPrefetch,
   isSpamReferrer,
+  isTimestamp,
+  matchesPattern,
   NO_USER_AGENT,
   parseReferrer,
   parseUrl,
   parseUserAgent,
+  pathPattern,
   randomId,
   randomSecret,
   sanitizeProps,
+  sanitizeVitals,
   screenClass,
+  stripNul,
   visitorId,
 } from './hit.js'
 import { createHandler } from './http.js'
@@ -17,12 +25,16 @@ import { memoryStore } from './stores.js'
 import type {
   Comparison,
   ConnInfo,
+  Dimension,
   EventStore,
   Filters,
   FunnelRow,
   FunnelStep,
+  GoalRow,
   Interval,
   Journey,
+  Overview,
+  PropertyRow,
   Props,
   Range,
   RangeInput,
@@ -32,11 +44,17 @@ import type {
   TallymarkEvent,
   TallymarkOptions,
   TimePoint,
+  TopChange,
   TopDimension,
   TopRow,
   TrackInput,
   TrackResult,
+  Trend,
+  Vitals,
+  VitalsRow,
 } from './types.js'
+
+const DAY_MS = 86_400_000
 
 const RANGE_MS: Record<string, number> = {
   '1h': 3_600_000,
@@ -61,12 +79,45 @@ export interface Tallymark {
     info?: ConnInfo,
   ): Promise<TrackResult>
   summary(range?: RangeInput, filters?: Filters): Promise<Summary>
+  /** Totals, the time series and the usual top lists from a single read of the store. */
+  overview(
+    range?: RangeInput,
+    filters?: Filters,
+    options?: { limit?: number; interval?: Interval },
+  ): Promise<Overview>
   /** Current period vs. the equally long period right before it. */
   compare(range?: RangeInput, filters?: Filters): Promise<Comparison>
   timeseries(range?: RangeInput, filters?: Filters, interval?: Interval): Promise<TimePoint[]>
   top(by: TopDimension, range?: RangeInput, filters?: Filters, limit?: number): Promise<TopRow[]>
   /** Ordered conversion funnel over pages and/or custom events. */
   funnel(steps: FunnelStep[], range?: RangeInput, filters?: Filters): Promise<FunnelRow[]>
+  /** `top()` with each row's count in the equally long period before. */
+  compareTop(
+    by: TopDimension,
+    range?: RangeInput,
+    filters?: Filters,
+    limit?: number,
+  ): Promise<TopChange[]>
+  /** A time series for each of the biggest keys of a dimension. */
+  trends(
+    by: Dimension,
+    range?: RangeInput,
+    filters?: Filters,
+    options?: { limit?: number; interval?: Interval },
+  ): Promise<Trend[]>
+  /** Web Vitals per page, device, country or any other dimension. */
+  vitalsBy(
+    by: Dimension,
+    range?: RangeInput,
+    filters?: Filters,
+    limit?: number,
+  ): Promise<VitalsRow[]>
+  /** Custom property names and their most common values. */
+  properties(range?: RangeInput, filters?: Filters, limit?: number): Promise<PropertyRow[]>
+  /** Conversion count and rate for each goal (a page or a custom event). */
+  goals(goals: FunnelStep[], range?: RangeInput, filters?: Filters): Promise<GoalRow[]>
+  /** 75th percentile Core Web Vitals, reported by the tracker with `data-vitals="true"`. */
+  vitals(range?: RangeInput, filters?: Filters): Promise<Vitals>
   /** Recent sessions, each with the ordered pages and events the visitor went through. */
   sessions(range?: RangeInput, filters?: Filters, limit?: number): Promise<SessionTrace[]>
   /** The most common routes through the site (first `depth` pages of each session). */
@@ -75,8 +126,8 @@ export interface Tallymark {
     filters?: Filters,
     options?: { depth?: number; limit?: number },
   ): Promise<Journey[]>
-  realtime(windowMinutes?: number): Promise<Realtime>
-  /** Raw events, newest last. */
+  realtime(windowMinutes?: number, filters?: Filters): Promise<Realtime>
+  /** Events as stored, newest last. */
   events(range?: RangeInput, filters?: Filters, limit?: number): Promise<TallymarkEvent[]>
   /** Backup: newline-delimited JSON, one event per line. */
   export(range?: RangeInput, filters?: Filters): Promise<string>
@@ -101,10 +152,10 @@ export function isTallymarkEvent(v: unknown): v is TallymarkEvent {
     str(e.id) &&
     e.id.length > 0 &&
     e.id.length <= 64 &&
-    (e.type === 'pageview' || e.type === 'event' || e.type === 'engagement') &&
+    ['pageview', 'event', 'engagement', 'vital'].includes(e.type as string) &&
     str(e.name) &&
     typeof e.ts === 'number' &&
-    Number.isFinite(e.ts) &&
+    isTimestamp(e.ts) &&
     str(e.visitor) &&
     str(e.hostname) &&
     str(e.path) &&
@@ -129,6 +180,7 @@ export function isTallymarkEvent(v: unknown): v is TallymarkEvent {
     !!e.props &&
     typeof e.props === 'object' &&
     !Array.isArray(e.props) &&
+    Object.values(e.props).every((v) => ['string', 'number', 'boolean'].includes(typeof v)) &&
     (e.value === null || (typeof e.value === 'number' && Number.isFinite(e.value)))
   )
 }
@@ -140,7 +192,17 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
   const sessionMinutes = options.sessionMinutes ?? 30
   const respectDnt = options.respectDnt ?? true
   const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase().replace(/^www\./, ''))
-  const excludeIps = new Set(options.excludeIps ?? [])
+  const excludedIp = ipMatcher(options.excludeIps ?? [])
+  const excludeCountries = new Set((options.excludeCountries ?? []).map((c) => c.toUpperCase()))
+  // Stores bind this as an integer, so `Infinity` and `NaN` must not reach them.
+  const wanted = options.maxReportEvents ?? 500_000
+  const maxRows = Number.isNaN(wanted)
+    ? 500_000
+    : Math.max(1, Math.min(Number.MAX_SAFE_INTEGER - 1, Math.floor(wanted)))
+  const excludePaths = (options.excludePaths ?? []).map(pathPattern)
+  const blockedAgents = (options.blockedUserAgents ?? [])
+    .map((s) => s.toLowerCase())
+    .filter(Boolean)
   const report = (error: unknown, where: 'track' | 'handle' | 'prune') => {
     try {
       options.onError?.(error, { where })
@@ -155,7 +217,14 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
     return { from: to - (RANGE_MS[r] ?? RANGE_MS['7d']!), to }
   }
 
-  const load = async (r: RangeInput | undefined, filters: Filters = {}, limit?: number) => {
+  // `stored` returns events exactly as saved: a backup must not carry inherited attribution.
+  const load = async (
+    r: RangeInput | undefined,
+    filters: Filters = {},
+    limit?: number,
+    stored = false,
+    sources = false,
+  ) => {
     const range = resolve(r)
     const cap =
       typeof limit === 'number' && Number.isFinite(limit) && limit > 0
@@ -163,16 +232,50 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
         : undefined
     // A filter has to see the whole range. Limiting first keeps the newest rows,
     // then drops the ones that do not match, and the caller gets nothing.
-    const filtering = Object.values(filters).some((v) => v !== undefined && v !== '')
-    const events = q.applyFilters(
-      q.inheritAttribution(
-        await store.list({ ...range, limit: filtering ? undefined : cap }),
-        sessionMinutes * 60_000,
-      ),
-      filters,
-    )
-    return { range, events: cap !== undefined ? events.slice(-cap) : events }
+    const active = q.activeFilters(filters)
+    const filtering = active.length > 0
+    // A visit can start before the range, and its later hits take its source from that
+    // start. Visitor ids change at midnight UTC, so that day is as far back as one reaches.
+    const needsSource = sources || active.some(([d]) => q.SOURCE_DIMENSIONS.includes(d))
+    const from = needsSource ? Math.floor(range.from / DAY_MS) * DAY_MS : range.from
+    // One row over the ceiling tells us the report is missing the oldest events.
+    const unbounded = filtering || cap === undefined
+    // Stores compare integers; a fractional or enormous bound would be rejected by SQL.
+    const bound = (n: number) =>
+      Math.max(-Number.MAX_SAFE_INTEGER, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(n)))
+    let raw = await store.list({
+      from: bound(from),
+      to: bound(Math.ceil(range.to)),
+      limit: unbounded ? maxRows + 1 : cap,
+    })
+    let truncated = false
+    if (unbounded && raw.length > maxRows) {
+      // Losing only rows from before the range does not change what was asked for, so look
+      // at the newest row being dropped.
+      truncated = raw[raw.length - maxRows - 1]!.ts >= range.from
+      raw = raw.slice(-maxRows)
+      if (truncated) {
+        try {
+          options.onTruncated?.({ from: range.from, to: range.to, limit: maxRows })
+        } catch (error) {
+          report(error, 'handle')
+        }
+      }
+    }
+    const attributed = q.inheritAttribution(raw, sessionMinutes * 60_000)
+    let events = q.applyFilters(attributed, filters)
+    if (from < range.from) events = events.filter((e) => e.ts >= range.from)
+    if (stored) {
+      const keep = new Set(events)
+      events = raw.filter((_, i) => keep.has(attributed[i]!))
+    }
+    return { range, events: cap !== undefined ? events.slice(-cap) : events, truncated }
   }
+
+  const summarise = (l: Awaited<ReturnType<typeof load>>): Summary => ({
+    ...q.summary(l.events, l.range, sessionMinutes),
+    ...(l.truncated && { truncated: true }),
+  })
 
   const engine: Tallymark = {
     store,
@@ -184,16 +287,37 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
       const hostname = parsed.hostname
       if (allowedHosts && !allowedHosts.includes(hostname)) return { ok: false, reason: 'host' }
 
-      if (input.ip && excludeIps.has(input.ip)) return { ok: false, reason: 'excluded' }
+      if (
+        (input.ip && excludedIp(input.ip)) ||
+        (input.country && excludeCountries.has(input.country.toUpperCase())) ||
+        excludePaths.some((p) => matchesPattern(parsed.path, p))
+      ) {
+        return { ok: false, reason: 'excluded' }
+      }
 
       // No user agent at all means a server-side call (a webhook, a job), not a bot.
       // Requests from a browser without one are rejected before they reach track().
       const ua = input.userAgent == null ? NO_USER_AGENT : parseUserAgent(input.userAgent)
-      if (ua.bot) return { ok: false, reason: 'bot' }
+      const agent = input.userAgent?.toLowerCase()
+      if (ua.bot || (agent && blockedAgents.some((s) => agent.includes(s))))
+        return { ok: false, reason: 'bot' }
 
-      const name = (input.name ?? 'pageview').trim().slice(0, 80)
+      if (input.name != null && typeof input.name !== 'string')
+        return { ok: false, reason: 'invalid' }
+      const name = stripNul(input.name ?? 'pageview')
+        .trim()
+        .slice(0, 80)
       if (name === '') return { ok: false, reason: 'invalid' }
-      const type = name === 'pageview' ? 'pageview' : name === 'engagement' ? 'engagement' : 'event'
+      const type =
+        name === 'pageview'
+          ? 'pageview'
+          : name === 'engagement'
+            ? 'engagement'
+            : name === 'web-vitals'
+              ? 'vital'
+              : 'event'
+      const vitals = type === 'vital' ? sanitizeVitals(input.props) : null
+      if (vitals && Object.keys(vitals).length === 0) return { ok: false, reason: 'invalid' }
       // An engagement beacon reports time on a page; without a duration it means nothing.
       if (
         type === 'engagement' &&
@@ -205,8 +329,8 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
       const ref = parseReferrer(input.referrer, hostname)
       if (isSpamReferrer(ref.host, options.blockedReferrers)) return { ok: false, reason: 'spam' }
 
-      const ts = input.ts ?? now()
-      if (!Number.isFinite(ts)) return { ok: false, reason: 'invalid' }
+      const ts = Math.floor(input.ts ?? now())
+      if (!isTimestamp(ts)) return { ok: false, reason: 'invalid' }
       const value =
         typeof input.value === 'number' && Number.isFinite(input.value) ? input.value : null
 
@@ -232,8 +356,8 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
         timezone: input.timezone ?? null,
         language: input.language ?? null,
         screen: screenClass(input.screenWidth),
-        props: type === 'engagement' ? {} : sanitizeProps(input.props),
-        value: type === 'engagement' ? null : value,
+        props: vitals ?? (type === 'engagement' ? {} : sanitizeProps(input.props)),
+        value: type === 'pageview' || type === 'event' ? value : null,
         // Capped at 4 hours: a tab left open overnight is not four hundred minutes of reading.
         duration:
           type === 'engagement'
@@ -269,7 +393,9 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
       ) {
         return { ok: false, reason: 'dnt' }
       }
-      if (!request.headers.get('user-agent')) return { ok: false, reason: 'bot' }
+      if (isPrefetch(request.headers)) return { ok: false, reason: 'prefetch' }
+      if (!request.headers.get('user-agent') || isHeadless(request.headers))
+        return { ok: false, reason: 'bot' }
       const { name, url, props, value } = event
       return engine.track(
         {
@@ -285,18 +411,31 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
     },
 
     async summary(range, filters) {
-      const { range: r, events } = await load(range, filters)
-      return q.summary(events, r, sessionMinutes)
+      return summarise(await load(range, filters))
+    },
+
+    async overview(range, filters, { limit, interval } = {}) {
+      const loaded = await load(range, filters, undefined, false, true)
+      const { events } = loaded
+      const top = (by: TopDimension) => q.top(events, by, limit, sessionMinutes)
+      return {
+        summary: summarise(loaded),
+        timeseries: q.timeseries(events, loaded.range, interval),
+        pages: top('path'),
+        sources: top('source'),
+        channels: top('channel'),
+        countries: top('country'),
+        devices: top('device'),
+        browsers: top('browser'),
+        events: top('event'),
+      }
     },
 
     async compare(range, filters) {
       const current = resolve(range)
       const previous: Range = { from: current.from - (current.to - current.from), to: current.from }
       const [a, b] = await Promise.all([load(current, filters), load(previous, filters)])
-      return q.compare(
-        q.summary(a.events, a.range, sessionMinutes),
-        q.summary(b.events, b.range, sessionMinutes),
-      )
+      return q.compare(summarise(a), summarise(b))
     },
 
     async timeseries(range, filters, interval) {
@@ -305,8 +444,37 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
     },
 
     async top(by, range, filters, limit) {
-      const { events } = await load(range, filters)
+      const sources = q.SOURCE_DIMENSIONS.includes(by)
+      const { events } = await load(range, filters, undefined, false, sources)
       return q.top(events, by, limit, sessionMinutes)
+    },
+
+    async compareTop(by, range, filters, limit) {
+      const sources = q.SOURCE_DIMENSIONS.includes(by)
+      const current = resolve(range)
+      const previous: Range = { from: current.from - (current.to - current.from), to: current.from }
+      const [a, b] = await Promise.all([
+        load(current, filters, undefined, false, sources),
+        load(previous, filters, undefined, false, sources),
+      ])
+      return q.topChanges(a.events, b.events, by, limit, sessionMinutes)
+    },
+
+    async trends(by, range, filters, { limit, interval } = {}) {
+      const sources = q.SOURCE_DIMENSIONS.includes(by)
+      const { range: r, events } = await load(range, filters, undefined, false, sources)
+      return q.trends(events, r, by, limit, interval)
+    },
+
+    async vitalsBy(by, range, filters, limit) {
+      const sources = q.SOURCE_DIMENSIONS.includes(by)
+      const { events } = await load(range, filters, undefined, false, sources)
+      return q.vitalsBy(events, by, limit)
+    },
+
+    async properties(range, filters, limit) {
+      const { events } = await load(range, filters)
+      return q.properties(events, limit)
     },
 
     async funnel(steps, range, filters) {
@@ -314,8 +482,18 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
       return q.funnel(events, steps)
     },
 
-    async sessions(range, filters, limit) {
+    async goals(goals, range, filters) {
       const { events } = await load(range, filters)
+      return q.goals(events, goals)
+    },
+
+    async vitals(range, filters) {
+      const { events } = await load(range, filters)
+      return q.vitals(events)
+    },
+
+    async sessions(range, filters, limit) {
+      const { events } = await load(range, filters, undefined, false, true)
       return q.sessionTraces(events, sessionMinutes, limit)
     },
 
@@ -324,25 +502,54 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
       return q.journeys(events, sessionMinutes, options.depth, options.limit)
     },
 
-    async realtime(windowMinutes = 5) {
+    async realtime(windowMinutes = 5, filters) {
       const t = now()
-      const events = await store.list({ from: t - windowMinutes * 60_000, to: t + 1 })
+      const { events } = await load({ from: t - windowMinutes * 60_000, to: t + 1 }, filters)
       return q.realtime(events, t, windowMinutes)
     },
 
     async events(range, filters, limit = 1000) {
       const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000
-      return (await load(range, filters, max)).events
+      return (await load(range, filters, max, true)).events
     },
 
     async export(range, filters) {
-      const { events } = await load(range, filters, 1_000_000)
+      const { events } = await load(range, filters, 1_000_000, true)
       return events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : '')
     },
 
     async import(ndjson) {
       let imported = 0
       let skipped = 0
+      let batch: TallymarkEvent[] = []
+      const flush = async () => {
+        const rows = batch
+        batch = []
+        if (rows.length === 0) return
+        if (store.insertMany) {
+          try {
+            await store.insertMany(rows)
+            imported += rows.length
+            return
+          } catch {
+            // Fall through: find the rows the store will not take.
+          }
+        }
+        let failures = 0
+        let last: unknown
+        for (const e of rows) {
+          try {
+            await store.insert(e)
+            imported++
+          } catch (error) {
+            failures++
+            last = error
+          }
+        }
+        // Everything failing means the store is down, which must not read as "skipped".
+        if (failures === rows.length) throw last
+        skipped += failures
+      }
       for (const line of ndjson.split('\n')) {
         if (line.trim() === '') continue
         let e: unknown
@@ -356,9 +563,17 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
           skipped++
           continue
         }
-        await store.insert(e)
-        imported++
+        // Whole numbers, as `track()` writes them: SQL stores reject fractions.
+        const whole = (n: number | null) => (n === null ? null : Math.floor(n))
+        batch.push({
+          ...e,
+          ts: Math.floor(e.ts),
+          duration: whole(e.duration),
+          scroll: whole(e.scroll),
+        })
+        if (batch.length >= 500) await flush()
       }
+      await flush()
       return { imported, skipped }
     },
 

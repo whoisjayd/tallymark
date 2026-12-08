@@ -15,8 +15,8 @@ export interface Utm {
 export interface TallymarkEvent {
   id: string
   /** `pageview` is automatic; `event` is a named custom event. */
-  type: 'pageview' | 'event' | 'engagement'
-  /** `pageview` or `engagement` for those types, otherwise the custom event name. */
+  type: 'pageview' | 'event' | 'engagement' | 'vital'
+  /** `pageview`, `engagement` or `web-vitals` for those types, otherwise the custom event name. */
   name: string
   /** Unix epoch, milliseconds. */
   ts: number
@@ -69,6 +69,8 @@ export interface ListQuery {
  */
 export interface EventStore {
   insert(event: TallymarkEvent): Promise<void>
+  /** Optional bulk write, used by `batchStore()` and `import()`. Duplicate ids are ignored. */
+  insertMany?(events: TallymarkEvent[]): Promise<void>
   /** Events with `from <= ts < to`, oldest first. */
   list(query: ListQuery): Promise<TallymarkEvent[]>
   /** Delete events older than `before`. Returns the number removed. */
@@ -85,7 +87,6 @@ export type IgnoreReason =
   | 'too_large'
   | 'host'
   | 'excluded'
-  | 'dnt'
   | 'spam'
   | 'prefetch'
   | 'storage'
@@ -166,10 +167,25 @@ export interface TallymarkOptions {
   retentionDays?: number
   /** Inactivity gap that starts a new session, in minutes. Default 30. */
   sessionMinutes?: number
-  /** Drop hits from these IPs (your own, health checks). Exact match. */
+  /** Drop hits from these IPs or CIDR ranges (your office, health checks). */
   excludeIps?: string[]
+  /** Drop hits on these paths, e.g. `['/admin*', '/preview']`. A trailing `*` is a prefix. */
+  excludePaths?: string[]
+  /** Drop hits from these ISO country codes, e.g. `['CN', 'RU']`. Needs a known location. */
+  excludeCountries?: string[]
+  /** Most events one report reads; the oldest beyond it are left out. Default 500,000. */
+  maxReportEvents?: number
+  /** Called whenever any report had to leave events out. */
+  onTruncated?: (info: { from: number; to: number; limit: number }) => void
   /** Extra referrer hosts to treat as spam, on top of the built-in list. Suffix match. */
   blockedReferrers?: string[]
+  /** Extra User-Agent fragments to treat as bots, e.g. `['MyHealthCheck']`. Case-insensitive. */
+  blockedUserAgents?: string[]
+  /**
+   * Called when `/collect` drops a hit, with the reason. Count it to see how much bot
+   * and spam traffic is kept out of your numbers.
+   */
+  onIgnored?: (reason: IgnoreReason) => void
   /**
    * Require the browser's Origin (or Referer) host to be one of `allowedHosts`.
    * Stops other websites from injecting hits via a visitor's browser. Needs `allowedHosts`.
@@ -194,7 +210,7 @@ export type StaticDimension =
   | 'path'
   | 'referrer' // external referrer host
   | 'source' // utm_source, else referrer host, else Direct
-  | 'channel' // Direct, Organic Search, Social, Email, Paid, Campaign, Referral
+  | 'channel' // Direct, Organic Search, AI, Social, Email, Paid, Campaign, Referral
   | 'country'
   | 'continent'
   | 'region'
@@ -223,7 +239,39 @@ export type Dimension = StaticDimension | `prop:${string}`
 /** Dimensions `top()` can group by. Entry/exit pages are derived from sessions. */
 export type TopDimension = Dimension | 'entry_page' | 'exit_page'
 
-export type Filters = Partial<Record<Dimension, string>>
+/**
+ * Exact values. A trailing `*` matches a prefix and a leading `!` excludes. A list
+ * matches any of its values, and none of its `!` values.
+ */
+export type Filters = Partial<Record<Dimension, string | string[]>>
+
+/** A `top()` row beside the same key in the period before. */
+export interface TopChange extends TopRow {
+  previous: number
+  /** Relative change in `count`, or null when the previous value was 0. */
+  change: number | null
+}
+
+/** One key's own time series. */
+export interface Trend {
+  key: string
+  points: TimePoint[]
+}
+
+/** Web Vitals for the loads that share one value of a dimension. */
+export interface VitalsRow {
+  key: string
+  samples: number
+  vitals: Vitals
+}
+
+/** A custom property name and its most common values. */
+export interface PropertyRow {
+  name: string
+  /** Events that carry it. */
+  events: number
+  values: { key: string; count: number }[]
+}
 
 export interface Range {
   from: number
@@ -247,6 +295,21 @@ export interface Summary {
   /** Average time on page in seconds (engaged time when reported, else time to the next hit). */
   avgTimeOnPageSeconds: number
   viewsPerSession: number
+  /** Present when the range held more events than one report reads; the oldest were left out. */
+  truncated?: true
+}
+
+/** Everything a first screen of analytics needs. */
+export interface Overview {
+  summary: Summary
+  timeseries: TimePoint[]
+  pages: TopRow[]
+  sources: TopRow[]
+  channels: TopRow[]
+  countries: TopRow[]
+  devices: TopRow[]
+  browsers: TopRow[]
+  events: TopRow[]
 }
 
 export type Interval = 'hour' | 'day' | 'week' | 'month'
@@ -313,6 +376,31 @@ export interface FunnelRow {
   /** Share lost since the previous step, 0..1. */
   dropoff: number
 }
+
+/** How one goal (a page or a custom event) converted. */
+export interface GoalRow {
+  label: string
+  /** Visitors who reached the goal at least once. */
+  visitors: number
+  /** Matching hits, so repeat purchases count each time. */
+  conversions: number
+  /** Share of all visitors in the range, 0..1. */
+  rate: number
+  /** Sum of the `value` of matching custom events. */
+  revenue: number
+}
+
+export type VitalName = 'lcp' | 'cls' | 'inp' | 'fcp' | 'ttfb'
+
+export interface VitalStat {
+  /** 75th percentile. Milliseconds, except `cls`, which is a unitless score. */
+  p75: number
+  rating: 'good' | 'needs-improvement' | 'poor'
+  samples: number
+}
+
+/** Core Web Vitals from real visitors. `null` when nothing was reported. */
+export type Vitals = Record<VitalName, VitalStat | null>
 
 /** One step of a session, in order: a page viewed or a custom event fired. */
 export interface SessionStep {

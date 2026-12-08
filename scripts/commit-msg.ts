@@ -1,7 +1,9 @@
 const TYPES = 'feat|fix|refactor|perf|test|docs|build|ci|chore'
 
 export function checkCommitMessage(raw: string): string | undefined {
-  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  // `git commit -v` appends the diff under a scissors line; git discards it, so we do too.
+  const message = raw.replace(/\r\n/g, '\n').split(/^# -+ >8 -+$/m)[0] ?? ''
+  const lines = message.split('\n')
   const kept = lines.filter((line) => line.trim() !== '' && !line.startsWith('#'))
   if (kept.length === 0) return 'commit message is empty'
   if (kept.length > 1) return 'commit message must be a single line with no body'

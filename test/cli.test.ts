@@ -66,6 +66,41 @@ describe('cli', () => {
     await second.proc.exited
   })
 
+  test('batches inserts and blocks extra user agents when configured', async () => {
+    const { proc, base } = await boot({
+      TALLYMARK_DB: join(dir, 'batch.db'),
+      TALLYMARK_BATCH_MS: '20',
+      TALLYMARK_BLOCKED_USER_AGENTS: 'MyCheck',
+    })
+    const send = (ua: string) =>
+      fetch(`${base}/collect`, {
+        method: 'POST',
+        headers: { 'user-agent': ua },
+        body: '{"url":"https://example.com/"}',
+      })
+    await Promise.all([send(UA), send(UA), send(`${UA} MyCheck`)])
+    const s = (await (
+      await fetch(`${base}/api/summary?range=24h`, { headers: { authorization: 'Bearer k' } })
+    ).json()) as any
+    expect(s.data.pageviews).toBe(2)
+    proc.kill()
+    await proc.exited
+  })
+
+  test('an empty TALLYMARK_DB means the default file, not a temporary database', async () => {
+    const proc = Bun.spawn(['bun', CLI], {
+      cwd: dir,
+      env: { ...process.env, PORT: '0', TALLYMARK_DB: '' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const reader = proc.stdout.getReader()
+    const { value } = await reader.read()
+    expect(new TextDecoder().decode(value)).toContain('sqlite ./tallymark.db')
+    proc.kill()
+    await proc.exited
+  })
+
   test('uses the socket IP when not behind a proxy (spoofed XFF is ignored)', async () => {
     const { proc, base } = await boot({ TALLYMARK_DB: ':memory:' })
     const send = (xff: string) =>
@@ -91,6 +126,9 @@ describe('cli', () => {
       { TALLYMARK_STRICT_ORIGIN: 'true' },
       { TALLYMARK_TRUST_PROXY: 'yes' },
       { TALLYMARK_STRICT_ORIGIN: '1' },
+      { TALLYMARK_BATCH_MS: 'soon' },
+      { TALLYMARK_EXCLUDE_IPS: '10.0.0.0/99' },
+      { UPSTASH_REDIS_REST_URL: 'https://x.upstash.io', UPSTASH_REDIS_REST_TOKEN: '' },
     ]) {
       const proc = Bun.spawn(['bun', CLI], {
         env: { ...process.env, TALLYMARK_DB: ':memory:', ...env },
