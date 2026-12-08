@@ -4,7 +4,7 @@ Every example here is commented, imports the package by its real name (`tallymar
 
 In your own project you install the package and the imports just work. In this repository there is nothing to install: `tsconfig.json` maps `tallymark` and `tallymark/*` to `src/` with `paths`, and **Bun** honours that mapping at runtime, so the examples run without building. `paths` only informs TypeScript and the runtime; Node does not read it. To run an example with Node, install the built package (`npm i tallymark`) instead.
 
-Start with **events**, then pick the folder that matches your stack.
+Start with **events**, then pick the folder that matches your stack. To deploy a new, standalone instance instead of adding tallymark to an app, use [`../templates`](../templates) and the [deployment guide](../docs/DEPLOYMENT.md).
 
 | Folder | What it shows | Verified by |
 |---|---|---|

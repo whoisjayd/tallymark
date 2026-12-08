@@ -8,8 +8,9 @@ This page explains what Tallymark records, how it counts people without cookies,
 2. **It is checked.** Bots, Do-Not-Track and Global Privacy Control, browser prefetches, your own excluded IPs, referrer spam, hosts you did not allow, and oversize or malformed bodies are dropped. A dropped hit is not an error: the endpoint still answers `202`, so a scraper learns nothing about what tripped it.
 3. **It is cleaned.** The URL is reduced to hostname, path and campaign parameters (every other query parameter is discarded, because they often carry tokens). The User-Agent becomes a browser, a version, an OS and a device class. The IP and the platform's geo headers become a country, region, city and timezone. The language header becomes one tag such as `en-US`.
 4. **The visitor is hashed.** See below. The raw IP and User-Agent are used here and then forgotten.
-5. **The event is stored.** One row, or one sorted-set entry, in the store you chose.
-6. **Questions are answered later.** `summary()`, `top()`, `sessions()` and the rest read events from the store for the range you ask about and compute the answer in memory.
+5. **Your hook runs,** if you set `beforeTrack`: it can rewrite the path, props or value, or drop the hit. It never sees the IP or User-Agent.
+6. **The event is stored.** One row, or one sorted-set entry, in the store you chose.
+7. **Questions are answered later.** `summary()`, `top()`, `sessions()` and the rest read events from the store for the range you ask about and compute the answer in memory.
 
 ## What an event contains
 
