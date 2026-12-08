@@ -60,7 +60,7 @@ Every option is optional.
 | `respectDnt` | `true` | Ignore hits that send `DNT: 1` or `Sec-GPC: 1`. |
 | `rateLimit` | 120 per minute per IP | `{ max, windowMs }`, or `false`. Per process, best effort. Hits with no known IP (`trustProxy: false` and no `info.ip`) are not limited. |
 | `trustProxy` | `true` | Read the visitor's IP and location from proxy headers (Cloudflare, Vercel, `X-Forwarded-For`). Set `false` unless a proxy you control sets them. |
-| `ipHeader` | none | Read the visitor's IP only from this header, such as `fly-client-ip`. Safer than `trustProxy` where the platform names its header. |
+| `ipHeader` | none | Read the visitor's IP only from this header, such as `fly-client-ip`. Safer than `trustProxy` where the platform names its header. An `ip` you pass in `info` still wins. |
 | `basePath` | `''` | The prefix the HTTP handler is mounted under, such as `/api/analytics`. |
 | `retentionDays` | keep forever | Age after which `prune()` deletes events. |
 | `sessionMinutes` | `30` | Inactivity that ends a session. |
@@ -290,6 +290,7 @@ const pages = await stats.compareTop('path', '30d')
 
 - `url` is where tallymark is mounted, including any `basePath`. It may be relative in a browser.
 - **Never put a key in code a visitor can download.** For a browser dashboard, serve it from the same origin, leave `key` out, and have your own server check the login and add the header. The read API sends no CORS headers.
+- `events()` returns at most 5,000 rows over HTTP; use `export()` for everything in a range.
 - A refused request throws `TallymarkError` with `status` and `code`.
 - As over HTTP generally, an exact filter on the dimension you group by is ignored by `top` and `trends`, and a funnel step cannot contain a comma.
 

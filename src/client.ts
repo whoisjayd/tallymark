@@ -129,7 +129,8 @@ export function createClient(options: ClientOptions): TallymarkClient {
     journeys: (range, filters, o) =>
       data('journeys', range, filters, { depth: o?.depth, limit: o?.limit }),
     realtime: (window, filters) => data('realtime', undefined, filters, { window }),
-    events: (range, filters, limit) => data('events', range, filters, { limit }),
+    // The engine's default, not the HTTP one. The server returns at most 5,000.
+    events: (range, filters, limit = 1000) => data('events', range, filters, { limit }),
     export: async (range, filters) => (await request('export.ndjson', range, filters)).text(),
   }
 }
