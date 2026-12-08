@@ -33,7 +33,8 @@ export interface NodeResponseLike {
 export function nodeRequest(req: NodeRequestLike, body?: Uint8Array): Request {
   const headers = new Headers()
   for (const [k, v] of Object.entries(req.headers)) {
-    if (v === undefined) continue
+    // HTTP/2 pseudo-headers such as `:method` are not valid `Headers` names.
+    if (v === undefined || k.startsWith(':')) continue
     if (Array.isArray(v)) for (const x of v) headers.append(k, x)
     else headers.set(k, v)
   }
@@ -41,7 +42,14 @@ export function nodeRequest(req: NodeRequestLike, body?: Uint8Array): Request {
   const proto =
     req.socket?.encrypted || headers.get('x-forwarded-proto') === 'https' ? 'https' : 'http'
   // Express strips the mount prefix from `url`; `originalUrl` keeps it.
-  const url = new URL(req.originalUrl ?? req.url ?? '/', `${proto}://${host}`)
+  const path = req.originalUrl ?? req.url ?? '/'
+  let url: URL
+  try {
+    url = new URL(path, `${proto}://${host}`)
+  } catch {
+    // The Host header is client input. A malformed one must not throw.
+    url = new URL(path, `${proto}://localhost`)
+  }
   return new Request(url, {
     method: (req.method ?? 'GET').toUpperCase(),
     headers,
@@ -54,20 +62,23 @@ export function nodeConn(req: NodeRequestLike, options: { trustProxy?: boolean }
   return { ip: options.trustProxy ? undefined : req.socket?.remoteAddress }
 }
 
-// Same ceiling as the import endpoint. Stop reading once it is passed.
-const MAX_NODE_BODY = 32 * 1024 * 1024
+// Only an import may be large. Stop reading once the ceiling is passed.
+const MAX_IMPORT_BODY = 32 * 1024 * 1024
+const MAX_OTHER_BODY = 64 * 1024
 
 export function nodeHandler(engine: Tallymark, options: { trustProxy?: boolean } = {}) {
-  return async (req: NodeRequestLike, res: NodeResponseLike): Promise<void> => {
+  const serve = async (req: NodeRequestLike, res: NodeResponseLike): Promise<void> => {
     const method = (req.method ?? 'GET').toUpperCase()
     let body: Uint8Array | undefined
     if (method !== 'GET' && method !== 'HEAD') {
       const parts: Uint8Array[] = []
       let size = 0
+      const path = (req.originalUrl ?? req.url ?? '').split('?')[0] ?? ''
+      const max = /\/api\/import\/?$/.test(path) ? MAX_IMPORT_BODY : MAX_OTHER_BODY
       for await (const chunk of req) {
         const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk
         size += bytes.byteLength
-        if (size > MAX_NODE_BODY) {
+        if (size > max) {
           res.statusCode = 413
           res.setHeader('content-type', 'application/json; charset=utf-8')
           res.setHeader('cache-control', 'no-store')
@@ -91,5 +102,16 @@ export function nodeHandler(engine: Tallymark, options: { trustProxy?: boolean }
       res.setHeader(key, value)
     })
     res.end(new Uint8Array(await response.arrayBuffer()))
+  }
+
+  // Node does not catch a rejected request listener, so an aborted upload or an
+  // unsupported method would take the whole process down.
+  return async (req: NodeRequestLike, res: NodeResponseLike): Promise<void> => {
+    try {
+      await serve(req, res)
+    } catch {
+      res.statusCode = 400
+      res.end()
+    }
   }
 }

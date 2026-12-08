@@ -113,6 +113,7 @@ stats.example.com {
 location / {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header CF-Connecting-IP "";   # read first if present, so never pass it through
     proxy_pass http://127.0.0.1:3000;
 }
 ```
@@ -153,3 +154,5 @@ For a live backup, wrap your store: `mirrorStore(primary, [backup])`. For point-
 curl -H "Authorization: Bearer $KEY" "$HOST/api/export.ndjson?range=365d" > backup.ndjson
 curl -X POST -H "Authorization: Bearer $KEY" --data-binary @backup.ndjson "$OTHER_HOST/api/import"
 ```
+
+One import request is limited to 32 MB. Split a larger backup by lines (`split -l 20000 backup.ndjson part-`) and post each part.

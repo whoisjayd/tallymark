@@ -44,8 +44,14 @@ Every option is optional.
 | `allowedOrigins` | `'*'` | Origins allowed to post hits from a browser (CORS). |
 | `allowedHosts` | any | Only record hits for these hostnames. |
 | `strictOrigin` | `false` | Require the browser's `Origin` or `Referer` host to be in `allowedHosts`. |
-| `excludeIps` | none | Ignore hits from these IP addresses. |
+| `excludeIps` | none | Ignore hits from these IP addresses or CIDR ranges, e.g. `['203.0.113.7', '10.0.0.0/8']`. |
+| `excludeCountries` | none | Ignore hits from these ISO country codes. Needs a platform that reports the country. |
+| `maxReportEvents` | 500,000 | Most events one report reads; the oldest beyond it are left out. |
+| `onTruncated` | none | Called when any report had to leave events out. |
 | `blockedReferrers` | none | Extra referrer hosts to treat as spam, on top of a built-in list. |
+| `excludePaths` | none | Ignore hits on these paths; a trailing `*` is a prefix, e.g. `['/admin*']`. |
+| `blockedUserAgents` | none | Extra User-Agent fragments to treat as bots, case-insensitive. |
+| `onIgnored` | none | Called with the reason whenever `/collect` drops a hit. See [Bots](#counting-what-was-filtered-out). |
 | `respectDnt` | `true` | Ignore hits that send `DNT: 1` or `Sec-GPC: 1`. |
 | `rateLimit` | 120 per minute per IP | `{ max, windowMs }`, or `false`. Per process, best effort. Hits with no known IP (`trustProxy: false` and no `info.ip`) are not limited. |
 | `trustProxy` | `true` | Read the visitor's IP and location from proxy headers (Cloudflare, Vercel, `X-Forwarded-For`). Set `false` unless a proxy you control sets them. |
@@ -91,7 +97,19 @@ await tm.track({
 
 Both return `{ ok: true, event }` or `{ ok: false, reason }` and **never throw**. Reasons: `bot`, `dnt`, `excluded`, `spam`, `host`, `prefetch`, `invalid`, `rate_limited`, `origin`, `too_large`, `storage`.
 
-Event names are trimmed to 80 characters. `pageview` and `engagement` are reserved. `engagement` needs a `duration` in milliseconds (capped at four hours) and may carry a `scroll` from 0 to 100.
+Event names are trimmed to 80 characters. `pageview`, `engagement` and `web-vitals` are reserved. `web-vitals` takes `props` with any of `lcp`, `cls`, `inp`, `fcp`, `ttfb`. `engagement` needs a `duration` in milliseconds (capped at four hours) and may carry a `scroll` from 0 to 100.
+
+### Counting what was filtered out
+
+Bot and spam hits are never stored, so they are not in any number. To see how many there are, count them:
+
+```ts
+const dropped: Record<string, number> = {}
+createTallymark({
+  onIgnored: (reason) => (dropped[reason] = (dropped[reason] ?? 0) + 1), // 'bot', 'spam', 'dnt', ...
+  blockedUserAgents: ['MyHealthCheck'],
+})
+```
 
 ## Asking questions
 
@@ -104,10 +122,17 @@ Every method takes a **range** first: `'1h'`, `'24h'`, `'7d'`, `'30d'`, `'90d'`,
 | `timeseries(range, filters?, interval?)` | Buckets with `pageviews`, `visitors`, `events`. `interval` is `hour`, `day`, `week` (Monday start) or `month`; the default widens with the range. |
 | `top(dimension, range, filters?, limit?)` | Rows of `{ key, visitors, count, value?, seconds?, scroll? }`, most common first. `limit` is 1 to 100. |
 | `funnel(steps, range, filters?)` | One row per step: `visitors`, `rate` (of step 1), `dropoff` (from the previous step) |
+| `overview(range, filters?, { limit, interval }?)` | `summary`, `timeseries` and the top `pages`, `sources`, `channels`, `countries`, `devices`, `browsers` and `events`, from one read |
+| `compareTop(dimension, range, filters?, limit?)` | `top` rows with `previous` and `change` against the period before |
+| `trends(dimension, range, filters?, { limit, interval }?)` | A time series for each of the biggest keys (default 5, at most 20) |
+| `vitalsBy(dimension, range, filters?, limit?)` | Web Vitals per page, device, country and so on |
+| `properties(range, filters?, limit?)` | Custom property names with their most common values |
+| `goals(goals, range, filters?)` | One row per goal: `visitors`, `conversions`, `rate` (of all visitors), `revenue` |
+| `vitals(range, filters?)` | `lcp`, `cls`, `inp`, `fcp`, `ttfb`, each `{ p75, rating, samples }` or `null`. Needs `data-vitals="true"`. |
 | `sessions(range, filters?, limit?)` | Recent sessions, newest first, each with its ordered `steps` |
 | `journeys(range, filters?, { depth, limit }?)` | The most common first `depth` pages of a session (default 3), with `sessions` and `share` |
-| `realtime(minutes?)` | Visitors, pageviews and top pages in the last 5 minutes |
-| `events(range, filters?, limit?)` | The raw events, oldest first |
+| `realtime(minutes?, filters?)` | Visitors, pageviews and top pages in the last 5 minutes |
+| `events(range, filters?, limit?)` | The events as stored, oldest first |
 | `export(range?, filters?)` / `import(ndjson)` | Backup and restore, one JSON event per line. `export` returns at most 1,000,000 events; `/api/export.csv` at most 100,000. SQL and Redis stores return at most 500,000 events per query. |
 | `prune()` | Deletes events older than `retentionDays`; returns how many |
 
@@ -130,7 +155,15 @@ Every method takes a **range** first: `'1h'`, `'24h'`, `'7d'`, `'30d'`, `'90d'`,
 
 Custom events and engagement beacons inherit the source of the visitor's session, so `top('event', '30d', { channel: 'Social' })` is the events that came from social traffic.
 
-Funnel steps are `{ path: '/pricing' }` (a trailing `*` matches a prefix) or `{ event: 'Signup' }`, in order.
+Funnel steps are `{ path: '/pricing' }` (a trailing `*` matches a prefix) or `{ event: 'Signup' }`, in order. Goals take the same shape, in any order.
+
+A filter value is exact by default. A trailing `*` matches a prefix (`{ path: '/docs/*' }`) and a leading `!` excludes (`{ country: '!US' }`, which also keeps events with no country). A list matches any of its values (`{ country: ['DE', 'FR'] }`); over HTTP, repeat the parameter.
+
+A report reads at most `maxReportEvents` events (500,000). When a range holds more, the oldest are left out: `onTruncated` is called for every such report and `summary` also carries `truncated: true`. The command line logs a warning. Narrow the range, or raise the ceiling if the server has the memory.
+
+A visit that started before the range keeps its source: reports that need it read back to the start of that UTC day.
+
+Filters match the inherited source, but `events()` and `export()` return each event with only what it was recorded with.
 
 ## The browser script
 
@@ -140,7 +173,7 @@ Serve it from your Tallymark instance and add one tag:
 <script defer src="https://stats.example.com/script.js"></script>
 ```
 
-It records a pageview on load and on every history navigation, plus time on page and scroll depth. It sets no cookies and writes nothing to storage. About 4 KB (1.7 KB gzipped).
+It records a pageview on load and on every history navigation (a `replaceState` that keeps the path is not one), plus time on page and scroll depth. It sets no cookies and writes nothing to storage. Under 6 KB uncompressed.
 
 Settings are `data-` attributes on the tag:
 
@@ -151,13 +184,15 @@ Settings are `data-` attributes on the tag:
 | `data-outbound` | off | `"true"` records clicks on links to other sites as `outbound` |
 | `data-downloads` | off | `"true"` records clicks on files as `download` |
 | `data-engagement` | on | `"false"` turns off time on page and scroll depth |
+| `data-vitals` | off | `"true"` reports Core Web Vitals once per page load, attributed to the landing page. Adds one stored row per load. Browsers report only the metrics they support. |
+| `data-hash` | off | `"true"` counts `#/route` changes as pages, for hash routers. `/app#/settings` is recorded as `/app/settings`. |
 | `data-localhost` | off | `"true"` also records from `localhost`, `127.0.0.1` and `::1` |
 
-`window.tallymark` has `track(name, props?, value?)` and `pageview()`. An element with `data-tally="Name"` sends that event when clicked, and `data-tally-<name>="value"` attributes become its properties.
+`window.tallymark` has `track(name, props?, value?)` and `pageview()`. An element with `data-tally="Name"` sends that event when clicked (a `<form>`, when submitted), and `data-tally-<name>="value"` attributes become its properties.
 
 The script ignores automated browsers (`navigator.webdriver`) and any browser where `localStorage.tallymark_ignore` is `'true'`.
 
-In React, `<Analytics api="…" outbound downloads localhost />` (`localhost` also records from localhost) loads the script once, and `track(name, props?, value?)` sends an event.
+In React, `<Analytics api="…" outbound downloads vitals hash localhost />` (`localhost` also records from localhost) loads the script once, and `track(name, props?, value?)` sends an event.
 
 ## The HTTP API
 
@@ -180,18 +215,22 @@ Send `Authorization: Bearer <apiKey>`. All answer `{ "ok": true, "data": … }`.
 | Route | Parameters |
 |---|---|
 | `GET /api/summary` | range, filters |
+| `GET /api/overview` | `limit`, `interval`, range, filters |
 | `GET /api/compare` | range, filters |
-| `GET /api/timeseries` | range, filters, `interval=hour\|day\|week\|month` |
-| `GET /api/top` | `by` (any dimension), `limit` (1 to 100), range, filters |
+| `GET /api/timeseries` | range, filters, `interval=hour\|day\|week\|month`; with `by=<dimension>` and `limit`, one series per key |
+| `GET /api/top` | `by` (any dimension), `limit` (1 to 100), `compare=true`, range, filters |
+| `GET /api/properties` | `limit` (values per property), range, filters |
 | `GET /api/funnel` | `steps=/pricing,/docs/*,event:Signup` (2 to 10), range, filters |
+| `GET /api/goals` | `goals=/thanks,event:Signup` (1 to 10), range, filters |
+| `GET /api/vitals` | range, filters; with `by=<dimension>` and `limit`, one row per key |
 | `GET /api/sessions` | `limit` (1 to 500, default 50), range, filters |
 | `GET /api/journeys` | `depth` (1 to 10, default 3), `limit` (1 to 100, default 10), range, filters |
-| `GET /api/realtime` | none |
+| `GET /api/realtime` | filters |
 | `GET /api/events` | `limit` (up to 5000, default 100), range, filters |
 | `GET /api/export.csv`, `GET /api/export.ndjson` | range, filters |
 | `POST /api/import` | NDJSON body, up to 32 MB |
 
-**Range** is `range=1h\|24h\|7d\|30d\|90d\|365d` (default `7d`), or `from=` and `to=` as an ISO date or epoch milliseconds. **Filters** are query parameters named after a dimension: `?country=DE&device=mobile&prop:plan=pro`. A bad parameter is a `400`, never a `500`.
+**Range** is `range=1h\|24h\|7d\|30d\|90d\|365d` (default `7d`), or `from=` and `to=` as an ISO date or epoch milliseconds. **Filters** are query parameters named after a dimension: `?country=DE&device=mobile&prop:plan=pro`. A bad range, dimension or step list is a `400`; an unusable `limit` or `interval` falls back to the default.
 
 ```bash
 curl -H "Authorization: Bearer $KEY" "https://stats.example.com/api/top?by=channel&range=30d"
@@ -208,13 +247,33 @@ curl -H "Authorization: Bearer $KEY" "https://stats.example.com/api/top?by=prop:
 | `TALLYMARK_SECRET`, `TALLYMARK_API_KEY` | The `secret` and `apiKey` options |
 | `TALLYMARK_DB` | `./tallymark.db` (SQLite, the default), `:memory:`, or `postgres://user:pass@host/db` |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Use Upstash Redis instead (takes priority over `TALLYMARK_DB`) |
-| `TALLYMARK_ORIGINS`, `TALLYMARK_HOSTS`, `TALLYMARK_EXCLUDE_IPS`, `TALLYMARK_BLOCKED_REFERRERS` | Comma-separated lists |
+| `TALLYMARK_ORIGINS`, `TALLYMARK_HOSTS`, `TALLYMARK_EXCLUDE_IPS`, `TALLYMARK_EXCLUDE_PATHS`, `TALLYMARK_EXCLUDE_COUNTRIES`, `TALLYMARK_BLOCKED_REFERRERS`, `TALLYMARK_BLOCKED_USER_AGENTS` | Comma-separated lists |
+| `TALLYMARK_BATCH_MS` | Group inserts that arrive within this many milliseconds. Default `0` (off). See [batching](#batching-on-busy-sites). |
 | `TALLYMARK_STRICT_ORIGIN` | `true` to enable `strictOrigin` (requires `TALLYMARK_HOSTS`) |
 | `TALLYMARK_RETENTION_DAYS` | Delete older events, checked at boot and daily |
 | `TALLYMARK_TRUST_PROXY` | `true` only behind a proxy you control. By default the socket address is used. |
 | `TALLYMARK_WEBHOOK_URL`, `TALLYMARK_WEBHOOK_SECRET` | Forward every event to a URL |
 
 Invalid values stop it at startup with a clear message. `SIGTERM` finishes in-flight requests and closes the database.
+
+## Batching on busy sites
+
+By default each hit is one insert. `batchStore` groups hits that arrive close together into one bulk write:
+
+```ts
+import { batchStore, createTallymark } from 'tallymark'
+import { pgStore } from 'tallymark/stores'
+
+createTallymark({ store: batchStore(pgStore(pool), { maxSize: 100, maxWaitMs: 50 }) })
+```
+
+- A hit is answered only after it is stored, so a crash loses nothing that was accepted and there is no shutdown flush. The price is up to `maxWaitMs` of latency per hit.
+- If a bulk write fails, the events are retried one by one, so one bad row fails only its own hit.
+- Use it on a long-running server (Bun, Node, Docker). Do **not** use it on Cloudflare Workers, which do not let one request finish another request's work, and it does nothing useful where each instance handles one request at a time.
+- It reduces round trips and transactions, not rows. Hosts that bill per row written charge the same.
+- Do not `await` hits one after another in a loop; each would wait out its own batch. `import()` already writes in bulk.
+
+A custom store can add `insertMany(events)` to take part. Without it the events are inserted one at a time.
 
 ## Backups, forwarding and hooks
 

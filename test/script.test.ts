@@ -14,6 +14,9 @@ function browser(
     ignore?: boolean
     src?: string
     width?: number
+    observer?: unknown
+    performance?: unknown
+    prerendering?: boolean
   } = {},
 ) {
   const beacons: { url: string; body: any }[] = []
@@ -27,6 +30,7 @@ function browser(
     hostname: opts.host ?? 'example.com',
     pathname: '/start',
     search: '',
+    hash: '',
   }
   const history = {
     pushState(_s: unknown, _t: string, url: string) {
@@ -49,6 +53,7 @@ function browser(
     currentScript: script,
     referrer: 'https://news.ycombinator.com/',
     visibilityState: 'visible',
+    prerendering: opts.prerendering,
     documentElement,
     addEventListener: (t: string, fn: (e?: any) => void) => {
       const list = docListeners[t] ?? []
@@ -56,7 +61,13 @@ function browser(
       list.push(fn)
     },
   }
-  const win: any = { innerWidth: opts.width ?? 1280, innerHeight: 800, pageYOffset: 0 }
+  const win: any = {
+    innerWidth: opts.width ?? 1280,
+    innerHeight: 800,
+    pageYOffset: 0,
+    PerformanceObserver: opts.observer,
+    performance: opts.performance,
+  }
 
   const run = new Function(
     'document',
@@ -71,6 +82,7 @@ function browser(
     'Blob',
     'fetch',
     'Date',
+    'performance',
     TRACKER,
   )
   run(
@@ -103,6 +115,7 @@ function browser(
     },
     () => Promise.resolve(),
     { now: () => clock },
+    opts.performance,
   )
 
   const fire = (l: Record<string, ((e?: any) => void)[]>, type: string, e?: any) => {
@@ -132,6 +145,13 @@ function browser(
     },
     leave: () => fire(winListeners, 'pagehide'),
     pageshow: (persisted = false) => fire(winListeners, 'pageshow', { persisted }),
+    dom: (type: string, e: any) => fire(docListeners, type, { type, ...e }),
+    popstate: () => fire(winListeners, 'popstate'),
+    hash: (value: string) => {
+      location.hash = value
+      location.href = `https://${location.hostname}${location.pathname}${location.search}${value}`
+      fire(winListeners, 'hashchange')
+    },
     win,
     history,
   }
@@ -351,6 +371,198 @@ describe('tracker: time on page', () => {
     b.advance(5_000)
     b.leave()
     expect(b.sent().some((e) => e.name === 'engagement')).toBe(false)
+  })
+})
+
+describe('tracker: clicks, forms and routers', () => {
+  const el = (tagName: string, attrs: Record<string, string>, extra: object = {}) => ({
+    tagName,
+    attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+    getAttribute: (name: string) => attrs[name] ?? null,
+    ...extra,
+  })
+  const link = el(
+    'A',
+    {},
+    { href: 'https://other.dev/x?t=1', hostname: 'other.dev', pathname: '/x' },
+  )
+  /** A target whose ancestors are the given tagged element and link. */
+  const target = (tag: unknown, a: unknown) => ({
+    closest: (q: string) => (q === 'a' ? a : tag),
+  })
+  const names = (b: ReturnType<typeof browser>) =>
+    b
+      .sent()
+      .map((s) => s.name)
+      .filter(Boolean)
+
+  test('a link inside a tagged wrapper sends both events', () => {
+    const b = browser({ dataset: { outbound: 'true' } })
+    b.dom('click', { target: target(el('DIV', { 'data-tally': 'Card' }), link) })
+    expect(names(b)).toEqual(['Card', 'outbound'])
+  })
+
+  test('the middle button opens a link; the right button does not', () => {
+    const b = browser({ dataset: { outbound: 'true' } })
+    b.dom('auxclick', { button: 2, target: target(null, link) })
+    expect(names(b)).toEqual([])
+    b.dom('auxclick', { button: 1, target: target(null, link) })
+    expect(names(b)).toEqual(['outbound'])
+  })
+
+  test('a tagged form counts on submit, not on a click inside it', () => {
+    const b = browser()
+    const form = el('FORM', { 'data-tally': 'Contact', 'data-tally-place': 'footer' })
+    b.dom('click', { target: target(form, null) })
+    expect(names(b)).toEqual([])
+    b.dom('submit', { target: form })
+    expect(b.sent().at(-1)).toMatchObject({ name: 'Contact', props: { place: 'footer' } })
+  })
+
+  const views = (b: ReturnType<typeof browser>) =>
+    b
+      .sent()
+      .filter((s) => !s.name)
+      .map((s) => s.url)
+
+  test('replaceState that only changes the query is not another pageview', () => {
+    const b = browser()
+    for (const q of ['a', 'ab', 'abc']) b.history.replaceState({}, '', `/start?q=${q}`)
+    b.flush()
+    expect(views(b)).toHaveLength(1)
+    b.history.pushState({}, '', '/start?page=2')
+    b.flush()
+    expect(views(b)).toHaveLength(2)
+  })
+
+  test('data-hash counts hash routes as pages', () => {
+    const b = browser({ dataset: { hash: 'true' } })
+    b.hash('#/settings')
+    expect(views(b)).toEqual(['https://example.com/start', 'https://example.com/start/settings'])
+  })
+
+  test('without data-hash a fragment is not a page', () => {
+    const b = browser()
+    b.hash('#/settings')
+    expect(views(b)).toHaveLength(1)
+  })
+})
+
+describe('tracker: audit regressions', () => {
+  const views = (b: ReturnType<typeof browser>) =>
+    b
+      .sent()
+      .filter((s) => !s.name)
+      .map((s) => s.url)
+
+  test('a prerendered page counts only once it is opened', () => {
+    const b = browser({ prerendering: true })
+    expect(b.beacons).toHaveLength(0)
+    b.dom('prerenderingchange', {})
+    expect(views(b)).toHaveLength(1)
+  })
+
+  test('data-hash counts routes, not anchors', () => {
+    const b = browser({ dataset: { hash: 'true' } })
+    b.hash('#pricing')
+    expect(views(b)).toHaveLength(1)
+  })
+
+  test('an anchor after a query-only replaceState is not another pageview', () => {
+    const b = browser()
+    b.history.replaceState({}, '', '/start?q=abc')
+    b.hash('#faq')
+    b.popstate()
+    expect(views(b)).toHaveLength(1)
+  })
+
+  test('IPv6 loopback is skipped as browsers spell it', () => {
+    expect(browser({ host: '[::1]' }).beacons).toHaveLength(0)
+  })
+
+  test('a campaign survives a hash route that has its own query', () => {
+    const b = browser({ dataset: { hash: 'true' } })
+    b.history.replaceState({}, '', '/start?utm_source=news')
+    b.hash('#/a?x=1')
+    expect(views(b).at(-1)).toBe('https://example.com/start/a?x=1&utm_source=news')
+  })
+
+  test('the middle button on a tagged button does nothing', () => {
+    const b = browser()
+    const button = { tagName: 'BUTTON', attributes: [], getAttribute: () => 'Buy' }
+    b.dom('auxclick', {
+      button: 1,
+      target: { closest: (q: string) => (q === 'a' ? null : button) },
+    })
+    expect(b.sent().filter((s) => s.name === 'Buy')).toEqual([])
+  })
+})
+
+describe('tracker: web vitals', () => {
+  /** Delivers canned performance entries to whoever observes their type. */
+  const observer = (entries: Record<string, object[]>) =>
+    class {
+      private type = ''
+      constructor(private fn: (list: { getEntries: () => object[] }) => void) {}
+      observe({ type }: { type: string }) {
+        this.type = type
+        this.fn({ getEntries: () => entries[type] ?? [] })
+      }
+      takeRecords() {
+        return this.type === 'largest-contentful-paint' ? [{ startTime: 1800 }] : []
+      }
+      disconnect() {}
+    }
+  const entries = {
+    'largest-contentful-paint': [{ startTime: 900 }],
+    paint: [
+      { name: 'first-paint', startTime: 100 },
+      { name: 'first-contentful-paint', startTime: 400 },
+    ],
+    'layout-shift': [
+      { startTime: 100, value: 0.1 },
+      { startTime: 600, value: 0.05 },
+      { startTime: 700, value: 9, hadRecentInput: true },
+      { startTime: 5000, value: 0.02 },
+    ],
+    event: [
+      { interactionId: 1, duration: 120 },
+      { interactionId: 0, duration: 900 },
+    ],
+  }
+  const performance = { getEntriesByType: () => [{ responseStart: 80 }] }
+  const reports = (b: ReturnType<typeof browser>) => b.sent().filter((s) => s.name === 'web-vitals')
+
+  test('one report for the landing page, when it is first hidden', () => {
+    const b = browser({
+      dataset: { vitals: 'true' },
+      observer: observer(entries),
+      performance,
+    })
+    b.history.pushState({}, '', '/other')
+    b.flush()
+    expect(reports(b)).toEqual([])
+    b.hide()
+    b.leave()
+    expect(reports(b)).toHaveLength(1)
+    expect(reports(b)[0]).toMatchObject({
+      url: 'https://example.com/start',
+      props: { lcp: 1800, fcp: 400, inp: 120, ttfb: 80 },
+    })
+    expect(reports(b)[0]!.props.cls).toBeCloseTo(0.15)
+  })
+
+  test('a page with no layout shift reports a CLS of 0 where the browser measures it', () => {
+    const supported = Object.assign(observer({}), { supportedEntryTypes: ['layout-shift'] })
+    const b = browser({ dataset: { vitals: 'true' }, observer: supported })
+    b.hide()
+    expect(reports(b)[0]!.props.cls).toBe(0)
+  })
+
+  test('off unless data-vitals is set', () => {
+    const b = browser({ observer: observer(entries), performance })
+    b.hide()
+    expect(reports(b)).toEqual([])
   })
 })
 

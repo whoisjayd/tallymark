@@ -1,4 +1,4 @@
-import { continentOf } from './hit.js'
+import { continentOf, matchesPattern, pathPattern } from './hit.js'
 import type {
   Comparison,
   Delta,
@@ -6,8 +6,10 @@ import type {
   Filters,
   FunnelRow,
   FunnelStep,
+  GoalRow,
   Interval,
   Journey,
+  PropertyRow,
   Range,
   Realtime,
   SessionStep,
@@ -16,8 +18,13 @@ import type {
   Summary,
   TallymarkEvent,
   TimePoint,
+  TopChange,
   TopDimension,
   TopRow,
+  Trend,
+  VitalName,
+  Vitals,
+  VitalsRow,
 } from './types.js'
 
 /**
@@ -130,6 +137,20 @@ const hostIs = (host: string, names: string[]) => {
 const WEBMAIL = /^(mail|webmail|email|outlook|inbox)\./i
 const NOT_SEARCH = /^(news|mail|webmail|email|outlook|inbox|finance|maps|translate)\./i
 
+const AI = [
+  'chatgpt.com',
+  'chat.openai.com',
+  'claude.ai',
+  'perplexity.ai',
+  'gemini.google.com',
+  'copilot.microsoft.com',
+  'chat.deepseek.com',
+  'chat.mistral.ai',
+]
+
+/** Pageviews and custom events are what a visitor did. Beacons only describe them. */
+const isHit = (e: TallymarkEvent) => e.type === 'pageview' || e.type === 'event'
+
 /** Where a visit came from, in the usual marketing buckets. */
 function channelOf(e: TallymarkEvent): string {
   const medium = e.utm.medium?.toLowerCase() ?? ''
@@ -140,6 +161,9 @@ function channelOf(e: TallymarkEvent): string {
     return 'Email'
   // Webmail and news readers sit on search engines' domains but are not search.
   if (host && WEBMAIL.test(host)) return 'Email'
+  // Some assistants send no referrer and tag the link with their own host instead.
+  const from = host ?? e.utm.source
+  if (from && hostIs(from, AI)) return 'AI'
   if (medium === 'social' || (host && hostIs(host, SOCIAL))) return 'Social'
   if (host && !NOT_SEARCH.test(host) && hostIs(host, SEARCH)) return 'Organic Search'
   if (host) return 'Referral'
@@ -203,19 +227,141 @@ function dimensionValue(e: TallymarkEvent, d: Dimension): string | null {
       return String(new Date(e.ts).getUTCHours()).padStart(2, '0')
     default: {
       // prop:<name>
-      const v = e.props[d.slice(5)]
+      const name = d.slice(5)
+      // `prop:constructor` must not read from the object prototype.
+      const v = Object.hasOwn(e.props, name) ? e.props[name] : undefined
       return v === undefined ? null : String(v)
     }
   }
 }
 
+/** The filters that say something, each as a list of values. */
+export function activeFilters(filters: Filters): [Dimension, string[]][] {
+  return (Object.entries(filters) as [Dimension, string | string[] | undefined][])
+    .map(([d, v]): [Dimension, string[]] => [d, [v ?? []].flat().filter((x) => x !== '')])
+    .filter(([, values]) => values.length > 0)
+}
+
 export function applyFilters(events: TallymarkEvent[], filters: Filters): TallymarkEvent[] {
-  const entries = Object.entries(filters).filter(([, v]) => v !== undefined && v !== '') as [
-    Dimension,
-    string,
-  ][]
-  if (entries.length === 0) return events
-  return events.filter((e) => entries.every(([d, v]) => dimensionValue(e, d) === v))
+  const wanted = activeFilters(filters).map(([d, values]) => {
+    const clean = (v: string) => (d === 'path' ? pathPattern(v) : v)
+    return {
+      d,
+      any: values.filter((v) => !v.startsWith('!')).map(clean),
+      none: values.filter((v) => v.startsWith('!')).map((v) => clean(v.slice(1))),
+    }
+  })
+  if (wanted.length === 0) return events
+
+  const matches = (e: TallymarkEvent) =>
+    wanted.every(({ d, any, none }) => {
+      const value = dimensionValue(e, d)
+      const hit = (p: string) => value !== null && matchesPattern(value, p)
+      // Excluding also keeps events with no value at all.
+      return (any.length === 0 || any.some(hit)) && !none.some(hit)
+    })
+
+  // A beacon belongs to a page already seen, and is kept or dropped with that page: it
+  // arrives later, possibly in another hour or after the window was resized.
+  const pages = new Map<string, TallymarkEvent>()
+  return events.filter((e) => {
+    const key = `${e.visitor} ${e.path}`
+    if (e.type === 'pageview') pages.set(key, e)
+    return matches((isHit(e) ? undefined : pages.get(key)) ?? e)
+  })
+}
+
+/** Dimensions a later hit takes from the start of its visit. */
+export const SOURCE_DIMENSIONS: readonly string[] = [
+  'referrer',
+  'source',
+  'channel',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+]
+
+/** True for `!x` and `x*`, which narrow a list without collapsing it to one row. */
+export const isPatternFilter = (filter: string) => filter.startsWith('!') || filter.endsWith('*')
+
+/** Every row of `top()`, not just the first hundred. */
+const allRows = (events: TallymarkEvent[], by: TopDimension, sessionMinutes: number) =>
+  top(events, by, Number.MAX_SAFE_INTEGER, sessionMinutes, Number.MAX_SAFE_INTEGER)
+
+export function topChanges(
+  current: TallymarkEvent[],
+  previous: TallymarkEvent[],
+  by: TopDimension,
+  limit = 10,
+  sessionMinutes = 30,
+): TopChange[] {
+  const before = new Map(allRows(previous, by, sessionMinutes).map((r) => [r.key, r.count]))
+  return top(current, by, limit, sessionMinutes).map((row) => {
+    const was = before.get(row.key) ?? 0
+    return { ...row, previous: was, change: delta(row.count, was).change }
+  })
+}
+
+/** A time series for each of the biggest keys of a dimension. */
+export function trends(
+  events: TallymarkEvent[],
+  range: Range,
+  by: Dimension,
+  limit = 5,
+  interval?: Interval,
+): Trend[] {
+  const keys = top(events, by, clamp(limit, 1, 20)).map((r) => r.key)
+  const groups = new Map<string, TallymarkEvent[]>(keys.map((k) => [k, []]))
+  for (const e of events) {
+    const key = dimensionValue(e, by)
+    if (key !== null) groups.get(key)?.push(e)
+  }
+  return keys.map((key) => ({ key, points: timeseries(groups.get(key)!, range, interval) }))
+}
+
+/** Web Vitals per value of a dimension, the most measured first. */
+export function vitalsBy(events: TallymarkEvent[], by: Dimension, limit = 10): VitalsRow[] {
+  const groups = new Map<string, TallymarkEvent[]>()
+  for (const e of events) {
+    if (e.type !== 'vital') continue
+    const key = dimensionValue(e, by)
+    if (!key) continue
+    const group = groups.get(key)
+    if (group) group.push(e)
+    else groups.set(key, [e])
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .slice(0, clamp(limit, 1, 100))
+    .map(([key, group]) => ({ key, samples: group.length, vitals: vitals(group) }))
+}
+
+/** Which custom properties exist, so a caller knows what `prop:<name>` can ask. */
+export function properties(events: TallymarkEvent[], limit = 10): PropertyRow[] {
+  const names = new Map<string, Map<string, number>>()
+  for (const e of events) {
+    if (e.type !== 'event') continue
+    for (const [name, value] of Object.entries(e.props)) {
+      const values = names.get(name) ?? new Map<string, number>()
+      names.set(name, values)
+      values.set(String(value), (values.get(String(value)) ?? 0) + 1)
+    }
+  }
+  return [...names.entries()]
+    .map(
+      ([name, values]): PropertyRow => ({
+        name,
+        events: [...values.values()].reduce((a, b) => a + b, 0),
+        values: [...values.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, clamp(limit, 1, 100))
+          .map(([key, count]) => ({ key, count })),
+      }),
+    )
+    .sort((a, b) => b.events - a.events || a.name.localeCompare(b.name))
+    .slice(0, 100)
 }
 
 /**
@@ -241,6 +387,13 @@ export function inheritAttribution(
     let source: Pick<TallymarkEvent, 'referrer' | 'referrerHost' | 'utm'> | null = null
     let last = -Infinity
     for (const e of list) {
+      // A beacon describes a page already seen: it takes the visit's source and never sets
+      // one. Engagement arrives when the reader leaves, however long that took.
+      if (!isHit(e)) {
+        if (source) resolved.set(e, { ...e, ...source })
+        if (e.type === 'engagement') last = e.ts
+        continue
+      }
       if (e.ts - last > gapMs) source = null
       last = e.ts
       const own =
@@ -296,6 +449,7 @@ function sessionize(events: TallymarkEvent[], gapMs: number): Session[] {
     list.sort((a, b) => a.ts - b.ts)
     let cur: Session | null = null
     for (const e of list) {
+      if (e.type === 'vital') continue
       if (e.type === 'engagement') {
         // The beacon is the delayed end of a page, sent when the reader leaves.
         // It must not open a session of its own: a 45 minute article would
@@ -365,7 +519,7 @@ export function summary(events: TallymarkEvent[], range: Range, sessionMinutes =
     range,
     pageviews,
     // A beacon is not a visit. Counting it would report a visitor with no pageview and no session.
-    visitors: new Set(events.filter((e) => e.type !== 'engagement').map((e) => e.visitor)).size,
+    visitors: new Set(events.filter(isHit).map((e) => e.visitor)).size,
     sessions: sessions.length,
     events: customEvents,
     revenue: round(revenue, 2),
@@ -424,7 +578,7 @@ export function timeseries(
     buckets.set(t, { pv: 0, ev: 0, v: new Set() })
   }
   for (const e of events) {
-    if (e.type === 'engagement') continue
+    if (!isHit(e)) continue
     const b = buckets.get(bucketStart(e.ts, interval))
     if (!b) continue
     if (e.type === 'pageview') b.pv++
@@ -446,8 +600,9 @@ export function top(
   by: TopDimension,
   limit = 10,
   sessionMinutes = 30,
+  ceiling = 100,
 ): TopRow[] {
-  const max = clamp(limit, 1, 100)
+  const max = clamp(limit, 1, ceiling)
   if (by === 'entry_page' || by === 'exit_page') return topPages(events, by, max, sessionMinutes)
 
   // Custom events, and any `prop:<name>` (properties live on events), are counted as events
@@ -475,7 +630,7 @@ export function top(
   }
 
   for (const e of events) {
-    if (e.type === 'engagement' || e.type !== (isEvent ? 'event' : 'pageview')) continue
+    if (e.type !== (isEvent ? 'event' : 'pageview')) continue
     const key = dimensionValue(e, by)
     if (!key) continue
     const r = row(key)
@@ -663,7 +818,7 @@ function stepMatches(e: TallymarkEvent, s: FunnelStep): boolean {
   if ('event' in s) return e.type === 'event' && e.name === s.event
   if (e.type !== 'pageview') return false
   // A trailing `*` is a prefix match: `/docs/*`.
-  return s.path.endsWith('*') ? e.path.startsWith(s.path.slice(0, -1)) : e.path === s.path
+  return matchesPattern(e.path, pathPattern(s.path))
 }
 
 /**
@@ -697,13 +852,72 @@ export function funnel(events: TallymarkEvent[], steps: FunnelStep[]): FunnelRow
 }
 
 export function realtime(events: TallymarkEvent[], now: number, windowMinutes = 5): Realtime {
-  const live = events.filter((e) => e.ts >= now - windowMinutes * 60_000 && e.type !== 'engagement')
+  const live = events.filter((e) => e.ts >= now - windowMinutes * 60_000 && isHit(e))
   return {
     windowMinutes,
     visitors: new Set(live.map((e) => e.visitor)).size,
     pageviews: live.filter((e) => e.type === 'pageview').length,
     topPaths: top(live, 'path', 5),
   }
+}
+
+/** Unordered conversions: how many visitors reached each goal, out of everyone. */
+export function goals(events: TallymarkEvent[], list: FunnelStep[]): GoalRow[] {
+  const total = new Set(events.filter(isHit).map((e) => e.visitor)).size
+  return list.map((goal) => {
+    const visitors = new Set<string>()
+    let conversions = 0
+    let revenue = 0
+    for (const e of events) {
+      if (!stepMatches(e, goal)) continue
+      visitors.add(e.visitor)
+      conversions++
+      if (e.type === 'event') revenue += e.value ?? 0
+    }
+    return {
+      label: stepLabel(goal),
+      visitors: visitors.size,
+      conversions,
+      rate: total ? round(visitors.size / total, 4) : 0,
+      revenue: round(revenue, 2),
+    }
+  })
+}
+
+/** Google's published "good" and "poor" boundaries. */
+const VITAL_LIMITS: Record<VitalName, [good: number, poor: number]> = {
+  lcp: [2500, 4000],
+  cls: [0.1, 0.25],
+  inp: [200, 500],
+  fcp: [1800, 3000],
+  ttfb: [800, 1800],
+}
+
+export function vitals(events: TallymarkEvent[]): Vitals {
+  const samples: Record<VitalName, number[]> = { lcp: [], cls: [], inp: [], fcp: [], ttfb: [] }
+  const names = Object.keys(samples) as VitalName[]
+  for (const e of events) {
+    if (e.type !== 'vital') continue
+    for (const name of names) {
+      const v = e.props[name]
+      if (typeof v === 'number') samples[name].push(v)
+    }
+  }
+  const out = {} as Vitals
+  for (const name of names) {
+    const sorted = samples[name].sort((a, b) => a - b)
+    const p75 = sorted[Math.ceil(sorted.length * 0.75) - 1]
+    const [good, poor] = VITAL_LIMITS[name]
+    out[name] =
+      p75 === undefined
+        ? null
+        : {
+            p75,
+            rating: p75 <= good ? 'good' : p75 <= poor ? 'needs-improvement' : 'poor',
+            samples: sorted.length,
+          }
+  }
+  return out
 }
 
 const csvCell = (v: unknown): string => {

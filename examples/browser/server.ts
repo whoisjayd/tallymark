@@ -1,4 +1,4 @@
-// bun examples/website/server.ts  →  open http://localhost:3000
+// bun examples/browser/server.ts  →  open http://localhost:3000
 //
 // The complete loop in one file: a web page loads the tracker, the tracker sends
 // hits to Tallymark, and you read the numbers back from the API.
