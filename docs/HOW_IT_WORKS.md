@@ -106,7 +106,15 @@ Tallymark reduces what you hold; it does not decide whether you need a consent n
 
 ## Limits
 
-- **Not a data warehouse.** A question reads the events in its time range and computes the answer in memory. That is quick up to a few hundred thousand events per question. For very large sites, ask about shorter ranges, or write a store that pre-aggregates.
+- **Not a data warehouse.** A question reads the events in its time range and computes the answer in memory. The cost grows with the number of events asked about, not with the size of the database. Measured with `bun run bench` (SQLite in memory, a laptop with a Ryzen 5 5625U):
+
+  | Events in the range | `summary` | `overview` |
+  |---|---|---|
+  | 10,000 | 0.06 s | 0.1 s |
+  | 100,000 | 0.4 s | 0.7 s |
+  | 500,000 | 2.4 s | 3.9 s |
+
+  Most of that is reading rows, and a networked database adds transfer time. Edge runtimes limit CPU time and memory far below a laptop. Ask about shorter ranges, call `overview` once instead of many reports, cache the answers in your app, or write a store that pre-aggregates.
 - **The ingest endpoint is public**, as in every analytics tool, so anyone can send fake events. `allowedHosts`, `strictOrigin`, rate limiting, bot filtering and spam filtering raise the cost of that; they cannot remove it. Put Cloudflare or your platform's rate limiting in front for hard limits. The built-in limiter is per process.
 - **Geography needs a host that provides it.** Cloudflare and Vercel send country, region, city and timezone. Elsewhere those fields stay empty unless you pass `country` and friends yourself. Tallymark never calls a third-party geolocation service.
 - **Times are UTC.** `weekday`, `hour` and the buckets of `timeseries()` use UTC.

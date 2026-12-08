@@ -80,7 +80,7 @@ const SOCIAL = [
  * the brand are a TLD. `google.evil.com` does not: `evil` is someone else's site.
  * `x.com` matches that host and its subdomains.
  */
-const hostIs = (host: string, names: string[]) => {
+const matchHost = (host: string, names: string[]) => {
   const h = host.toLowerCase()
   return names.some((n) => {
     if (n.includes('.')) return h === n || h.endsWith(`.${n}`)
@@ -94,6 +94,23 @@ const hostIs = (host: string, names: string[]) => {
     }
     return false
   })
+}
+
+// A report asks about the same few referrers hundreds of thousands of times.
+const known = new Map<string[], Map<string, boolean>>()
+const hostIs = (host: string, names: string[]) => {
+  let seen = known.get(names)
+  // Referrers come from visitors, so the memory they can take is bounded.
+  if (!seen || seen.size >= 1000) {
+    seen = new Map()
+    known.set(names, seen)
+  }
+  let result = seen.get(host)
+  if (result === undefined) {
+    result = matchHost(host, names)
+    seen.set(host, result)
+  }
+  return result
 }
 
 const WEBMAIL = /^(mail|webmail|email|outlook|inbox)\./i

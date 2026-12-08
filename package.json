@@ -91,6 +91,7 @@
     "prepare": "bun scripts/install-hooks.ts",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "smoke": "bun scripts/smoke.ts",
+    "bench": "bun scripts/bench.ts",
     "validate": "publint --strict && attw --pack . --profile esm-only",
     "services": "docker compose up -d --wait",
     "test:services": "TM_PG_URL=postgres://postgres:pw@127.0.0.1:55432/stats TM_UPSTASH_URL=http://127.0.0.1:48079 TM_UPSTASH_TOKEN=tok bun test test/stores.test.ts",
