@@ -120,6 +120,15 @@ export interface TrackInput {
 }
 
 /** Per-request connection facts the platform knows and headers cannot be trusted for. */
+/** What `beforeTrack` may replace. */
+export interface EventPatch {
+  path?: string
+  /** Pageviews and custom events only. */
+  props?: Props
+  /** Pageviews and custom events only. */
+  value?: number | null
+}
+
 export interface ConnInfo {
   /** Authoritative client IP, e.g. from Bun's `server.requestIP()`. Wins over proxy headers. */
   ip?: string | null
@@ -151,6 +160,19 @@ export interface TallymarkOptions {
   store?: EventStore
   /** Bearer token for the read API. Unset = the read API is disabled. */
   apiKey?: string
+  /**
+   * A second key that can read reports but cannot import data. Give this one to a
+   * dashboard or a teammate. The read API also works with only this key set.
+   */
+  readKey?: string
+  /**
+   * Last chance to change or drop a hit before it is stored. Return `false` to drop it,
+   * or the fields to replace. A new path loses its query string like any other, and props
+   * are cleaned again. If it throws, the hit is dropped, so a failed redaction stores nothing.
+   */
+  beforeTrack?: (
+    event: Readonly<TallymarkEvent>,
+  ) => EventPatch | false | undefined | Promise<EventPatch | false | undefined>
   /** Origins allowed to POST /collect from a browser. `*` allows any. Default `*`. */
   allowedOrigins?: string[] | '*'
   /** Only record hits for these hostnames. Default: any. */

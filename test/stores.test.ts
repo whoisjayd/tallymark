@@ -13,6 +13,7 @@ import {
   upstashRestStore,
   upstashStore,
 } from '../src/stores'
+import { checkStore } from '../src/testing'
 
 const T0 = Date.UTC(2026, 0, 10, 12)
 
@@ -201,6 +202,8 @@ if (UP_URL) {
 }
 
 describe.each(factories)('EventStore contract: %s', (_name, make) => {
+  test('passes the exported contract', () => checkStore(make))
+
   test('insertMany, where offered, stores every event once', async () => {
     const s = await make()
     if (!s.insertMany) return

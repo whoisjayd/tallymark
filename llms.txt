@@ -173,7 +173,9 @@ Properties are flat (strings, numbers, booleans), at most 20. Put `data-tally` o
 
 ## Reading the numbers
 
-Over HTTP (needs the API key): `GET /api/summary`, `/api/overview` (totals, series and top lists in one call), `/api/compare`, `/api/timeseries`, `/api/top?by=<dimension>`, `/api/funnel?steps=/pricing,event:Signup`, `/api/goals?goals=/thanks,event:Signup`, `/api/vitals` (`?by=path`), `/api/properties`, `/api/top?by=path&compare=true`, `/api/timeseries?by=channel`, `/api/sessions`, `/api/journeys`, `/api/realtime`, `/api/events`, `/api/export.csv`, `/api/export.ndjson`. Add `?range=1h|24h|7d|30d|90d|365d` and filters such as `&country=DE&device=mobile&prop:plan=pro`.
+Over HTTP (needs `apiKey`, or `readKey` which cannot import): `GET /api/summary`, `/api/overview` (totals, series and top lists in one call), `/api/compare`, `/api/timeseries`, `/api/top?by=<dimension>`, `/api/funnel?steps=/pricing,event:Signup`, `/api/goals?goals=/thanks,event:Signup`, `/api/vitals` (`?by=path`), `/api/properties`, `/api/top?by=path&compare=true`, `/api/timeseries?by=channel`, `/api/sessions`, `/api/journeys`, `/api/realtime`, `/api/events`, `/api/export.csv`, `/api/export.ndjson`. Add `?range=1h|24h|7d|30d|90d|365d` and filters such as `&country=DE&device=mobile&prop:plan=pro`.
+
+From another app: `createClient({ url, key })` from `tallymark/client` has the same report methods with the same types.
 
 In code: `tm.summary(range, filters)`, `tm.overview`, `tm.compare`, `tm.timeseries`, `tm.top(dimension, range, filters, limit)`, `tm.funnel(steps, range)`, `tm.goals(goals, range)`, `tm.vitals(range)`, `tm.vitalsBy`, `tm.compareTop`, `tm.trends`, `tm.properties`, `tm.sessions`, `tm.journeys`, `tm.realtime`.
 
@@ -192,7 +194,9 @@ Dimensions: `path entry_page exit_page hostname referrer source channel utm_sour
 9. **ESM only.** Use `import`, not `require`.
 10. **Restrict writes** with `allowedHosts: ['example.com']` and `strictOrigin: true` so other sites cannot add to the numbers.
 11. **Busy long-running servers** can wrap the store in `batchStore(store)` (from `tallymark`), or set `TALLYMARK_BATCH_MS=50` for the CLI. Never on Cloudflare Workers or other serverless hosts.
-12. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
+12. **Give dashboards `readKey`**, not `apiKey`, and keep either one on a server.
+13. **Redact or skip with `beforeTrack`** (return `false`, or `{ path, props, value }`).
+14. **Connect `onError`** to the app's logger; failures are otherwise swallowed on purpose so analytics never breaks a request.
 
 ## Verify
 

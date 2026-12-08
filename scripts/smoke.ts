@@ -11,7 +11,14 @@ const node = await import('../dist/adapters/node.js')
 const react = await import('../dist/adapters/react.js')
 const vercel = await import('../dist/adapters/vercel.js')
 
+const netlify = await import('../dist/adapters/netlify.js')
+const client = await import('../dist/client.js')
+const testing = await import('../dist/testing.js')
+
 const exports: Record<string, unknown> = {
+  netlify: netlify.netlify,
+  createClient: client.createClient,
+  checkStore: testing.checkStore,
   createTallymark,
   memoryStore: stores.memoryStore,
   pgStore: stores.pgStore,
@@ -25,6 +32,8 @@ const exports: Record<string, unknown> = {
 for (const [name, v] of Object.entries(exports)) {
   if (typeof v !== 'function') throw new Error(`missing export: ${name}`)
 }
+
+await testing.checkStore(() => stores.memoryStore())
 
 const tm = createTallymark({ secret: 's' })
 const UA =

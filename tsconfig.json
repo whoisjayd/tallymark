@@ -18,7 +18,10 @@
       "tallymark/react": ["./src/adapters/react.tsx"],
       "tallymark/cloudflare": ["./src/adapters/cloudflare.ts"],
       "tallymark/node": ["./src/adapters/node.ts"],
-      "tallymark/vercel": ["./src/adapters/vercel.ts"]
+      "tallymark/vercel": ["./src/adapters/vercel.ts"],
+      "tallymark/netlify": ["./src/adapters/netlify.ts"],
+      "tallymark/client": ["./src/client.ts"],
+      "tallymark/testing": ["./src/testing.ts"]
     }
   },
   "include": ["src", "test", "scripts", "examples"],

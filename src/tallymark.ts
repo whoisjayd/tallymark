@@ -23,6 +23,7 @@ import type {
   Comparison,
   ConnInfo,
   Dimension,
+  EventPatch,
   EventStore,
   Filters,
   FunnelRow,
@@ -365,6 +366,33 @@ export function createTallymark(options: TallymarkOptions = {}): Tallymark {
             ? Math.min(100, Math.max(0, Math.round(input.scroll)))
             : null,
       }
+      if (options.beforeTrack) {
+        let patch: EventPatch | false | undefined
+        try {
+          // A copy: the hook changes a hit only through what it returns.
+          patch = await options.beforeTrack({
+            ...event,
+            utm: { ...event.utm },
+            props: { ...event.props },
+          })
+        } catch (error) {
+          report(error, 'track')
+          return { ok: false, reason: 'excluded' }
+        }
+        if (patch === false) return { ok: false, reason: 'excluded' }
+        if (patch?.path !== undefined) {
+          const next = typeof patch.path === 'string' ? parseUrl(patch.path) : null
+          if (!next) return { ok: false, reason: 'invalid' }
+          event.path = next.path
+        }
+        if (type === 'pageview' || type === 'event') {
+          if (patch?.props !== undefined) event.props = sanitizeProps(patch.props)
+          if (patch?.value !== undefined) {
+            event.value = Number.isFinite(patch.value) ? patch.value : null
+          }
+        }
+      }
+
       // A failing database must not crash the caller; report it as a typed result.
       try {
         await store.insert(event)

@@ -12,6 +12,7 @@
  *
  * Other env:
  *   PORT (3000) · TALLYMARK_SECRET · TALLYMARK_API_KEY
+ *   TALLYMARK_READ_KEY   reads reports but cannot import
  *   TALLYMARK_ORIGINS, TALLYMARK_HOSTS, TALLYMARK_EXCLUDE_IPS, TALLYMARK_EXCLUDE_PATHS,
  *   TALLYMARK_EXCLUDE_COUNTRIES, TALLYMARK_BLOCKED_REFERRERS,
  *   TALLYMARK_BLOCKED_USER_AGENTS (comma lists; IPs may be CIDR ranges)
@@ -60,7 +61,7 @@ if (!env.TALLYMARK_SECRET) {
     '! TALLYMARK_SECRET is not set: visitor ids will reset on every restart. Try: openssl rand -hex 32',
   )
 }
-if (!env.TALLYMARK_API_KEY) {
+if (!env.TALLYMARK_API_KEY && !env.TALLYMARK_READ_KEY) {
   console.warn('! TALLYMARK_API_KEY is not set: the read API is disabled.')
 }
 
@@ -105,6 +106,7 @@ const config: TallymarkOptions = {
   store,
   secret: env.TALLYMARK_SECRET,
   apiKey: env.TALLYMARK_API_KEY,
+  readKey: env.TALLYMARK_READ_KEY,
   allowedOrigins: list(env.TALLYMARK_ORIGINS) ?? '*',
   allowedHosts: list(env.TALLYMARK_HOSTS),
   excludeIps: list(env.TALLYMARK_EXCLUDE_IPS),

@@ -23,6 +23,9 @@ The complete reference. For the ideas behind it, read [HOW_IT_WORKS.md](./HOW_IT
 | `tallymark/node` | `nodeHandler`, `nodeRequest`, `nodeConn` for Express, Fastify and Node `http` |
 | `tallymark/cloudflare` | `cloudflare()`, a Worker with a scheduled retention sweep |
 | `tallymark/vercel` | `vercel()` route handlers and `vercelCron()` |
+| `tallymark/netlify` | `netlify()`, a function handler that passes on the visitor's IP and location |
+| `tallymark/client` | `createClient()`, typed access to the HTTP API. See [Reading from another app](#reading-from-another-app) |
+| `tallymark/testing` | `checkStore()`, the rules every store must follow. See [Writing a store](#writing-a-store) |
 
 The package is ESM only and has no runtime dependencies. The core uses only web-standard APIs, so it runs on Bun, Node, Deno, Cloudflare Workers and Vercel.
 
@@ -40,7 +43,9 @@ Every option is optional.
 |---|---|---|
 | `secret` | random per process | Salts the visitor hash. **Set it in production**; with the default, visitors reset on every restart. |
 | `store` | `memoryStore()` | Where events are kept. See [Storage](../README.md#storage). |
-| `apiKey` | none | Bearer token for the read API. Without it, `/api/*` answers `401` to everyone. |
+| `apiKey` | none | Bearer token with full access: reports and `/api/import`. |
+| `readKey` | none | A second token that reads reports but cannot import. Without either key, `/api/*` answers `401` to everyone. |
+| `beforeTrack` | none | Change or drop a hit before it is stored. See [Changing hits](#changing-or-dropping-hits). |
 | `allowedOrigins` | `'*'` | Origins allowed to post hits from a browser (CORS). |
 | `allowedHosts` | any | Only record hits for these hostnames. |
 | `strictOrigin` | `false` | Require the browser's `Origin` or `Referer` host to be in `allowedHosts`. |
@@ -98,6 +103,19 @@ await tm.track({
 Both return `{ ok: true, event }` or `{ ok: false, reason }` and **never throw**. Reasons: `bot`, `dnt`, `excluded`, `spam`, `host`, `prefetch`, `invalid`, `rate_limited`, `origin`, `too_large`, `storage`.
 
 Event names are trimmed to 80 characters. `pageview`, `engagement` and `web-vitals` are reserved. `web-vitals` takes `props` with any of `lcp`, `cls`, `inp`, `fcp`, `ttfb`. `engagement` needs a `duration` in milliseconds (capped at four hours) and may carry a `scroll` from 0 to 100.
+
+### Changing or dropping hits
+
+```ts
+createTallymark({
+  beforeTrack: (event) => {
+    if (event.path.startsWith('/internal')) return false // not recorded
+    return { path: event.path.replace(/^\/users\/[^/]+/, '/users/:id') }
+  },
+})
+```
+
+It runs for every hit, beacons included, so a rewritten path stays matched with its time on page. Return `false` to drop the hit, `{ path, props, value }` to replace those fields, or nothing to keep it. The new path loses its query string and props are cleaned as usual; `props` and `value` apply to pageviews and custom events only. It may be async. If it throws, the hit is dropped and `onError` is told, so a failed redaction never stores the original. `import()` does not run it.
 
 ### Counting what was filtered out
 
@@ -210,7 +228,7 @@ Mount the handler anywhere: `tm.handle(request)` takes a `Request` and returns a
 
 ### Authenticated
 
-Send `Authorization: Bearer <apiKey>`. All answer `{ "ok": true, "data": … }`.
+Send `Authorization: Bearer <apiKey or readKey>`. `/api/import` accepts only `apiKey`. All answer `{ "ok": true, "data": … }`.
 
 | Route | Parameters |
 |---|---|
@@ -225,7 +243,7 @@ Send `Authorization: Bearer <apiKey>`. All answer `{ "ok": true, "data": … }`.
 | `GET /api/vitals` | range, filters; with `by=<dimension>` and `limit`, one row per key |
 | `GET /api/sessions` | `limit` (1 to 500, default 50), range, filters |
 | `GET /api/journeys` | `depth` (1 to 10, default 3), `limit` (1 to 100, default 10), range, filters |
-| `GET /api/realtime` | filters |
+| `GET /api/realtime` | filters, `window` (minutes, 1 to 1440, default 5) |
 | `GET /api/events` | `limit` (up to 5000, default 100), range, filters |
 | `GET /api/export.csv`, `GET /api/export.ndjson` | range, filters |
 | `POST /api/import` | NDJSON body, up to 32 MB |
@@ -244,7 +262,7 @@ curl -H "Authorization: Bearer $KEY" "https://stats.example.com/api/top?by=prop:
 | Variable | Meaning |
 |---|---|
 | `PORT` | Default `3000` |
-| `TALLYMARK_SECRET`, `TALLYMARK_API_KEY` | The `secret` and `apiKey` options |
+| `TALLYMARK_SECRET`, `TALLYMARK_API_KEY`, `TALLYMARK_READ_KEY` | The `secret`, `apiKey` and `readKey` options |
 | `TALLYMARK_DB` | `./tallymark.db` (SQLite, the default), `:memory:`, or `postgres://user:pass@host/db` |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Use Upstash Redis instead (takes priority over `TALLYMARK_DB`) |
 | `TALLYMARK_ORIGINS`, `TALLYMARK_HOSTS`, `TALLYMARK_EXCLUDE_IPS`, `TALLYMARK_EXCLUDE_PATHS`, `TALLYMARK_EXCLUDE_COUNTRIES`, `TALLYMARK_BLOCKED_REFERRERS`, `TALLYMARK_BLOCKED_USER_AGENTS` | Comma-separated lists |
@@ -255,6 +273,35 @@ curl -H "Authorization: Bearer $KEY" "https://stats.example.com/api/top?by=prop:
 | `TALLYMARK_WEBHOOK_URL`, `TALLYMARK_WEBHOOK_SECRET` | Forward every event to a URL |
 
 Invalid values stop it at startup with a clear message. `SIGTERM` finishes in-flight requests and closes the database.
+
+## Reading from another app
+
+`tallymark/client` has the same report methods as the engine, with the same arguments and return types, over HTTP. Use it for a dashboard, a script or another service.
+
+```ts
+import { createClient, TallymarkError } from 'tallymark/client'
+
+const stats = createClient({ url: 'https://stats.example.com', key: process.env.TALLYMARK_READ_KEY })
+const { pageviews } = await stats.summary('7d', { country: 'DE' })
+const pages = await stats.compareTop('path', '30d')
+```
+
+- `url` is where tallymark is mounted, including any `basePath`. It may be relative in a browser.
+- **Never put a key in code a visitor can download.** For a browser dashboard, serve it from the same origin, leave `key` out, and have your own server check the login and add the header. The read API sends no CORS headers.
+- A refused request throws `TallymarkError` with `status` and `code`.
+- As over HTTP generally, an exact filter on the dimension you group by is ignored by `top` and `trends`, and a funnel step cannot contain a comma.
+
+## Writing a store
+
+Implement `insert`, `list` and, optionally, `insertMany` and `prune`, then check it in your own test runner:
+
+```ts
+import { checkStore } from 'tallymark/testing'
+
+test('my store follows the rules', () => checkStore(() => myStore(emptyDatabase())))
+```
+
+`make` must return an empty store each time. It resolves when the store passes and throws, naming the broken rule, when it does not. It checks ordering, range bounds, `limit`, duplicate ids, pruning and that every field survives a round trip.
 
 ## Batching on busy sites
 
