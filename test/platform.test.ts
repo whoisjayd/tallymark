@@ -4,6 +4,7 @@ import { createTallymark, memoryStore } from '../src'
 import { netlify } from '../src/adapters/netlify'
 import { nodeHandler } from '../src/adapters/node'
 import { createClient, TallymarkError } from '../src/client'
+import { trimEndSlashes } from '../src/slashes'
 import { checkStore } from '../src/testing'
 
 const T0 = Date.UTC(2026, 0, 10, 12)
@@ -249,5 +250,22 @@ describe('ipHeader behind the node adapter', () => {
       )
     }
     expect(new Set((await tm.events('1h')).map((e) => e.visitor)).size).toBe(2)
+  })
+})
+
+describe('trimEndSlashes', () => {
+  test.each([
+    ['', ''],
+    ['///', ''],
+    ['/a//', '/a'],
+    ['a/b', 'a/b'],
+  ])('%p -> %p', (input, expected) => {
+    expect(trimEndSlashes(input)).toBe(expected)
+  })
+
+  test('stays fast on a long run of slashes followed by text', () => {
+    const start = performance.now()
+    trimEndSlashes(`${'/'.repeat(100_000)}x`)
+    expect(performance.now() - start).toBeLessThan(100)
   })
 })

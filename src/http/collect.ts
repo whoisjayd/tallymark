@@ -1,4 +1,5 @@
 import { describeRequest, isHeadless, isPrefetch } from '../ingest/request.js'
+import { trimEndSlashes } from '../slashes.js'
 import type { Tallymark } from '../tallymark.js'
 import type { ConnInfo, IgnoreReason } from '../types.js'
 import { RateLimiter } from './rate-limit.js'
@@ -15,7 +16,7 @@ export function createCollector(
   const o = engine.options
   const respectDnt = o.respectDnt ?? true
   // A browser sends a lower-case origin with no trailing slash; accept the list however typed.
-  const asOrigin = (v: string) => v.toLowerCase().replace(/\/+$/, '')
+  const asOrigin = (v: string) => trimEndSlashes(v.toLowerCase())
   const origins =
     !o.allowedOrigins || o.allowedOrigins === '*' || o.allowedOrigins.includes('*')
       ? '*'

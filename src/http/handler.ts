@@ -1,3 +1,4 @@
+import { trimEndSlashes } from '../slashes.js'
 import type { Tallymark } from '../tallymark.js'
 import { TRACKER } from '../tracker/script.js'
 import type { ConnInfo } from '../types.js'
@@ -25,7 +26,7 @@ export function createHandler(
 ) {
   const o = engine.options
   // `stats`, `/stats` and `/stats/` all mean the same mount point.
-  const mount = (o.basePath ?? '').replace(/^\/+|\/+$/g, '')
+  const mount = trimEndSlashes(o.basePath ?? '').replace(/^\/+/, '')
   const base = mount && `/${mount}`
   const { collect, corsFor } = createCollector(engine, now, onError)
 

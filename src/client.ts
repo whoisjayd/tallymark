@@ -1,3 +1,4 @@
+import { trimEndSlashes } from './slashes.js'
 import type { Tallymark } from './tallymark.js'
 import type { Filters, FunnelStep, Interval, RangeInput } from './types.js'
 
@@ -61,7 +62,7 @@ const stepText = (step: FunnelStep) => {
  *   const { pageviews } = await stats.summary('7d', { country: 'DE' })
  */
 export function createClient(options: ClientOptions): TallymarkClient {
-  const base = options.url.replace(/\/+$/, '')
+  const base = trimEndSlashes(options.url)
 
   async function request(
     route: string,
