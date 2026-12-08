@@ -16,6 +16,7 @@ bun run test:services  # the store contract suite against those real services
 bun run build          # tsc -> dist/ (JS + .d.ts)
 bun run smoke          # imports the BUILT package like a consumer; checks exports, the bin, tracker size
 bun run validate       # publint + are-the-types-wrong against the packed tarball
+bun run bench          # time the reports at 10k, 100k and 500k events
 bun run dev            # run the self-host server with --watch
 ```
 
